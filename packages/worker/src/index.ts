@@ -725,6 +725,11 @@ async function recomputeTeacherScoreAndSummary(db: D1Database, uid: string, mont
   const scoreId = `${uid}_${year}_${month}`;
   const now = new Date().toISOString();
 
+  // Debug logs
+  console.log("Effective workdays:", totalWorkDays);
+  console.log("Holiday dates excluded:", totalLiburCount);
+  console.log("Score calculation result:", { uid, month, year, score, predicate });
+
   // Insert/Replace in teacher_scores
   await db.prepare(
     `INSERT OR REPLACE INTO teacher_scores 
@@ -1987,7 +1992,31 @@ app.get('/api/admin/calendar/check-date', authMiddleware, async (c) => {
   }
   
   const holiday = await checkHolidayForDivision(c.env.DB, date, division);
-  return c.json({ is_holiday: !!holiday, holiday: holiday });
+  if (holiday) {
+    return c.json({
+      date: holiday.date,
+      isHoliday: holiday.is_workday === 0,
+      isWorkday: holiday.is_workday === 1,
+      title: holiday.title,
+      type: holiday.type,
+      applies_to: holiday.applies_to,
+      notes: holiday.notes,
+      is_holiday: holiday.is_workday === 0,
+      holiday: holiday
+    });
+  } else {
+    return c.json({
+      date,
+      isHoliday: false,
+      isWorkday: false,
+      title: null,
+      type: null,
+      applies_to: null,
+      notes: null,
+      is_holiday: false,
+      holiday: null
+    });
+  }
 });
 
 // Official Events Endpoints

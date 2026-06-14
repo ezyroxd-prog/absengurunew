@@ -136,6 +136,8 @@ export default function AdminDashboardPage() {
     setLoadingStats(true);
     try {
       const data = await api.getAdminDashboardSummary(selectedDate);
+      console.log("Selected dashboard date:", selectedDate);
+      console.log("Holiday check result:", data.isHoliday);
       setStats(data);
       setLastRefresh(new Date());
     } catch (e) {
@@ -196,6 +198,14 @@ export default function AdminDashboardPage() {
       setLoadingDirectory(false);
     }
   }, [selectedDate, divisionTab, statusFilter, searchQuery]);
+
+  useEffect(() => {
+    if (directoryItems.length > 0) {
+      directoryItems.forEach(({ teacher, computedStatus }) => {
+        console.log(`Teacher ${teacher.full_name} (${teacher.division}): Computed display status: ${computedStatus}`);
+      });
+    }
+  }, [directoryItems]);
 
   const refreshAll = useCallback(async () => {
     await Promise.all([
@@ -439,9 +449,22 @@ export default function AdminDashboardPage() {
         {/* ─ Title & Toolbar row ─ */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h2 className="text-xl font-extrabold text-primary-navy tracking-tight">
-              Dashboard Pemantauan Admin
-            </h2>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-xl font-extrabold text-primary-navy tracking-tight">
+                Dashboard Pemantauan Admin
+              </h2>
+              {stats.isHoliday ? (
+                <span className="bg-amber-100 text-amber-800 border border-amber-200 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider">
+                  {stats.holidayAppliesTo === 'all' 
+                    ? "Hari Libur — Tidak memengaruhi skor" 
+                    : `Libur untuk Divisi ${stats.holidayAppliesTo?.toUpperCase()}`}
+                </span>
+              ) : (
+                <span className="bg-emerald-100 text-emerald-800 border border-emerald-200 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider">
+                  Hari Kerja Efektif
+                </span>
+              )}
+            </div>
             <p className="text-xs text-slate-400 font-semibold font-sans mt-0.5">
               {getIndonesianFullDate(new Date(selectedDate + "T12:00:00"))}
               {" · "}Diperbarui {lastRefresh.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}
@@ -451,7 +474,7 @@ export default function AdminDashboardPage() {
           <div className="flex items-center gap-2 flex-wrap">
             <button
               onClick={() => setShowHolidayModal(true)}
-              className="flex items-center gap-1.5 py-2.5 px-4 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl shadow-sm cursor-pointer border border-slate-100 transition-all active:scale-95"
+              className="flex items-center gap-1.5 py-2.5 px-4 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl shadow-sm cursor-pointer border border-slate-100 transition-all active:scale-95 animate-fade-in"
             >
               <Calendar className="w-3.5 h-3.5 text-gold-accent" />
               <span>Atur Hari Libur</span>
@@ -482,10 +505,11 @@ export default function AdminDashboardPage() {
               <h4 className="text-xs font-bold text-amber-800">
                 Hari Libur: {stats.holidayTitle || "Libur Sekolah"}
               </h4>
-              <p className="text-[11px] text-amber-700 mt-0.5 font-medium">
+              <p className="text-[11px] text-amber-700 mt-0.5 font-medium leading-relaxed">
                 {stats.holidayAppliesTo === 'all' 
-                  ? "Hari ini ditandai sebagai hari libur. Status guru tidak akan dihitung sebagai Alpha dan tidak memengaruhi skor."
-                  : `Hari ini libur untuk divisi ${stats.holidayAppliesTo?.toUpperCase()}. Status guru di divisi tersebut tidak akan dihitung sebagai Alpha.`}
+                  ? "Hari ini ditandai sebagai hari libur. Guru tidak akan dihitung Alpha dan skor tidak akan berkurang."
+                  : `Hari ini libur untuk divisi ${stats.holidayAppliesTo?.toUpperCase()}.`}
+                {stats.piketLibur > 0 && " Guru yang hadir pada hari libur akan tercatat sebagai Piket Hari Libur."}
               </p>
             </div>
           </div>

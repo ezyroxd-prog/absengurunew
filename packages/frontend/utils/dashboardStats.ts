@@ -9,6 +9,12 @@ export interface AttendanceStats {
   alpha: number;
   belum: number;
   sudahMasuk: number;
+  libur?: number;
+  piketLibur?: number;
+  cutiDisetujui?: number;
+  tugasSekolah?: number;
+  pelatihan?: number;
+  rapatGabungan?: number;
 }
 
 export function isBelumAbsen(rec?: AttendanceRecord): boolean {

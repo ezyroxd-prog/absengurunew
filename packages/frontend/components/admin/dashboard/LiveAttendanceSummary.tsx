@@ -21,7 +21,7 @@ export const LiveAttendanceSummary: React.FC<LiveAttendanceSummaryProps> = ({ st
 
   const cards = [
     {
-      label: "Total Guru Aktif",
+      label: "Total Guru",
       value: stats.total,
       subText: "Aktif terdaftar",
       icon: <Users className="w-5 h-5 text-primary-navy" />,
@@ -91,6 +91,33 @@ export const LiveAttendanceSummary: React.FC<LiveAttendanceSummaryProps> = ({ st
       bg: "bg-red-danger/5",
       border: "border-b-red-danger",
       textColor: "text-red-danger",
+    },
+    {
+      label: "Libur",
+      value: stats.libur || 0,
+      subText: `${getPercentage(stats.libur || 0)}% libur`,
+      icon: <CalendarDays className="w-5 h-5 text-indigo-600" />,
+      bg: "bg-indigo-50/70",
+      border: "border-b-indigo-400",
+      textColor: "text-indigo-700",
+    },
+    {
+      label: "Piket Hari Libur",
+      value: stats.piketLibur || 0,
+      subText: `${getPercentage(stats.piketLibur || 0)}% piket`,
+      icon: <UserCheck className="w-5 h-5 text-cyan-600" />,
+      bg: "bg-cyan-50/70",
+      border: "border-b-cyan-500",
+      textColor: "text-cyan-700",
+    },
+    {
+      label: "Status Khusus",
+      value: (stats.cutiDisetujui || 0) + (stats.tugasSekolah || 0) + (stats.pelatihan || 0) + (stats.rapatGabungan || 0),
+      subText: "Cuti, Tugas, Diklat",
+      icon: <ShieldAlert className="w-5 h-5 text-purple-600" />,
+      bg: "bg-purple-50/70",
+      border: "border-b-purple-400",
+      textColor: "text-purple-700",
     },
   ];
 

@@ -2,7 +2,7 @@ import React from "react";
 import { AttendanceStatus } from "../../../types";
 
 interface StatusBadgeProps {
-  status?: AttendanceStatus | "belum_absen";
+  status?: string;
   className?: string;
 }
 
@@ -30,6 +30,34 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status = "belum_absen"
     case "tidak_hadir":
       label = "Alpha";
       classes = "bg-rose-50 text-rose-700 border border-rose-200";
+      break;
+    case "libur":
+      label = "Libur";
+      classes = "bg-indigo-50 text-indigo-700 border border-indigo-200";
+      break;
+    case "piket_libur":
+      label = "Piket Hari Libur";
+      classes = "bg-cyan-50 text-cyan-700 border border-cyan-200";
+      break;
+    case "cuti_disetujui":
+      label = "Cuti Disetujui";
+      classes = "bg-teal-50 text-teal-700 border border-teal-200";
+      break;
+    case "tugas_sekolah":
+      label = "Tugas Sekolah";
+      classes = "bg-purple-50 text-purple-700 border border-purple-200";
+      break;
+    case "pelatihan":
+      label = "Pelatihan";
+      classes = "bg-violet-50 text-violet-700 border border-violet-200";
+      break;
+    case "rapat_gabungan":
+      label = "Rapat Gabungan";
+      classes = "bg-fuchsia-50 text-fuchsia-700 border border-fuchsia-200";
+      break;
+    case "needs_verification":
+      label = "Perlu Verifikasi";
+      classes = "bg-rose-50 text-rose-700 border border-rose-200 animate-pulse";
       break;
   }
 
