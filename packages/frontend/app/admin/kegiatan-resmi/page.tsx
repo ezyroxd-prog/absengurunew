@@ -10,6 +10,13 @@ import {
   Check, X, Loader2, ArrowLeft, Info, Settings,
   AlertCircle, ShieldAlert, Shield, ClipboardList, BarChart, LogOut
 } from "lucide-react";
+import dynamic from "next/dynamic";
+
+const LocationPickerMap = dynamic(
+  () => import("../../../components/admin/LocationPickerMap"),
+  { ssr: false }
+);
+
 import { UserProfile } from "../../../types";
 
 type AppliesToType = "all" | "division" | "selected_teachers";
@@ -149,6 +156,16 @@ export default function KegiatanResmiPage() {
     e.preventDefault();
     if (!formTitle || !formDateStart || !formDateEnd) {
       alert("Nama kegiatan, Tanggal mulai, dan Tanggal selesai wajib diisi.");
+      return;
+    }
+
+    if (!formLocationName?.trim() || formLatitude === undefined || formLongitude === undefined || isNaN(formLatitude) || isNaN(formLongitude) || !formRadius) {
+      alert("Lokasi kegiatan belum lengkap. Pilih lokasi dari peta atau isi koordinat manual.");
+      return;
+    }
+
+    if (formRadius < 25 || formRadius > 1000) {
+      alert("Radius Absensi (meter) harus berkisar antara 25 dan 1000.");
       return;
     }
 
@@ -575,33 +592,63 @@ export default function KegiatanResmiPage() {
                 </div>
               )}
 
+              {/* Location Name Input */}
               <div className="space-y-1.5">
                 <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Nama Lokasi Kegiatan</label>
                 <input type="text" value={formLocationName} placeholder="e.g. SMA Al-Karim, Hotel Santika"
                   onChange={e => setFormLocationName(e.target.value)}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-navy/20 text-xs font-bold text-slate-800" />
+                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-navy/20 text-xs font-bold text-slate-800"
+                  required
+                />
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
-                <div className="space-y-1">
-                  <label className="block text-[9px] font-bold text-slate-400 uppercase tracking-wider">Latitude</label>
-                  <input type="number" step="any" value={formLatitude}
-                    onChange={e => setFormLatitude(parseFloat(e.target.value))}
-                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold" />
-                </div>
-                <div className="space-y-1">
-                  <label className="block text-[9px] font-bold text-slate-400 uppercase tracking-wider">Longitude</label>
-                  <input type="number" step="any" value={formLongitude}
-                    onChange={e => setFormLongitude(parseFloat(e.target.value))}
-                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold" />
-                </div>
-                <div className="space-y-1">
-                  <label className="block text-[9px] font-bold text-slate-400 uppercase tracking-wider">Radius (Meter)</label>
-                  <input type="number" value={formRadius}
-                    onChange={e => setFormRadius(parseInt(e.target.value))}
-                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold" />
-                </div>
+              {/* Radius Input */}
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Radius Absensi (Meter)</label>
+                <input type="number" value={formRadius} min={25} max={1000} placeholder="100"
+                  onChange={e => setFormRadius(parseInt(e.target.value) || 0)}
+                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-navy/20 text-xs font-bold text-slate-800"
+                  required
+                />
               </div>
+
+              {/* Leaflet Map Picker Component */}
+              <LocationPickerMap
+                value={{
+                  location_name: formLocationName,
+                  latitude: formLatitude,
+                  longitude: formLongitude,
+                  radius_meters: formRadius,
+                }}
+                onChange={(val) => {
+                  setFormLocationName(val.location_name);
+                  setFormLatitude(val.latitude);
+                  setFormLongitude(val.longitude);
+                  setFormRadius(val.radius_meters);
+                }}
+              />
+
+              {/* Advanced Manual Coordinate Fallback Accordion */}
+              <details className="group border border-slate-200/60 bg-slate-50 rounded-2xl overflow-hidden font-sans">
+                <summary className="flex justify-between items-center p-3 cursor-pointer select-none text-[10px] font-bold uppercase tracking-wider text-slate-500 hover:text-slate-700">
+                  <span>Input Koordinat Manual</span>
+                  <span className="transition-transform group-open:rotate-180">▼</span>
+                </summary>
+                <div className="p-3 border-t border-slate-100 grid grid-cols-2 gap-3 bg-white">
+                  <div className="space-y-1">
+                    <label className="block text-[9px] font-bold text-slate-450 uppercase tracking-wider">Latitude</label>
+                    <input type="number" step="any" value={formLatitude}
+                      onChange={e => setFormLatitude(parseFloat(e.target.value) || 0)}
+                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800" />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-[9px] font-bold text-slate-450 uppercase tracking-wider">Longitude</label>
+                    <input type="number" step="any" value={formLongitude}
+                      onChange={e => setFormLongitude(parseFloat(e.target.value) || 0)}
+                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800" />
+                  </div>
+                </div>
+              </details>
 
               <div className="flex gap-4 p-3 bg-slate-50 border border-slate-100 rounded-xl">
                 <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
