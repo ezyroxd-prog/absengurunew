@@ -1,6 +1,55 @@
 import * as XLSX from "xlsx";
 import { reportFormatter } from "./reportFormatter";
 
+// Helper to calculate auto-fit column widths
+function fitColumns(data: any[][], startRow: number = 0) {
+  if (data.length === 0) return [];
+  const numCols = data[startRow] ? data[startRow].length : data[0].length;
+  const cols = [];
+  for (let colIdx = 0; colIdx < numCols; colIdx++) {
+    let maxLen = 10; // default minimum width
+    for (let rowIdx = startRow; rowIdx < data.length; rowIdx++) {
+      const row = data[rowIdx];
+      if (row && row[colIdx] !== undefined && row[colIdx] !== null) {
+        const str = String(row[colIdx]);
+        if (str.length > maxLen) {
+          maxLen = str.length;
+        }
+      }
+    }
+    cols.push({ wch: maxLen + 3 }); // add padding
+  }
+  return cols;
+}
+
+// Helper to convert dimensions to A1:EX range string
+function getRangeRef(data: any[][]): string {
+  if (data.length === 0) return "A1";
+  const numRows = data.length;
+  const numCols = data[0].length;
+  const colLetter = String.fromCharCode(64 + numCols);
+  return `A1:${colLetter}${numRows}`;
+}
+
+// Helper to format worksheets with SheetJS properties
+function formatWorksheet(ws: XLSX.WorkSheet, data: any[][], isSummary: boolean = false) {
+  // 1. Column widths auto-fit
+  const cols = fitColumns(data, isSummary ? 9 : 0);
+  ws['!cols'] = cols;
+
+  // 2. Set auto-filter (only if not summary sheet, and we have headers)
+  if (!isSummary && data.length > 1) {
+    ws['!autofilter'] = { ref: getRangeRef(data) };
+  }
+
+  // 3. Freeze the top row (only if not summary sheet)
+  if (!isSummary && data.length > 1) {
+    ws['!views'] = [
+      { state: 'frozen', ySplit: 1 }
+    ];
+  }
+}
+
 export function exportExcel(reportData: any, filename: string): void {
   const wb = XLSX.utils.book_new();
   const meta = reportData.metadata;
@@ -22,6 +71,7 @@ export function exportExcel(reportData: any, filename: string): void {
     ["Unit Divisi:", reportFormatter.formatDivision(meta.division)],
     ["Dicetak Pada:", printedAtStr],
     ["Dicetak Oleh:", meta.printed_by || "-"],
+    ["Catatan:", isDaily ? "-" : "Presensi dihitung berdasarkan hari kerja efektif."],
     [""],
     [
       "Divisi",
@@ -147,23 +197,38 @@ export function exportExcel(reportData: any, filename: string): void {
   // ----------------------------------------------------
   // SHEET 2: Semua Guru
   // ----------------------------------------------------
-  const semuaGuruData: any[][] = [
-    [
+  const semuaGuruData: any[][] = [];
+  if (isDaily) {
+    semuaGuruData.push([
       "No",
       "Nama Guru",
       "Divisi",
       "Email",
       "Status Kehadiran",
-      isDaily ? "Jam Masuk" : "Tepat Waktu",
-      isDaily ? "Jam Keluar" : "Terlambat",
-      isDaily ? "Verifikasi Wajah" : "Alpha",
-      isDaily ? "Verifikasi Lokasi" : "Izin",
-      isDaily ? "Catatan" : "Sakit",
-      isDaily ? "-" : "Piket Libur",
+      "Jam Masuk",
+      "Jam Keluar",
+      "Verifikasi Wajah",
+      "Verifikasi Lokasi",
+      "Catatan"
+    ]);
+  } else {
+    semuaGuruData.push([
+      "No",
+      "Nama Guru",
+      "Divisi",
+      "Email",
+      "Tepat Waktu",
+      "Terlambat",
+      "Alpha",
+      "Izin",
+      "Sakit",
+      "Libur",
+      "Piket Libur",
       "Skor Bulanan",
-      "Predikat"
-    ]
-  ];
+      "Predikat",
+      "Catatan"
+    ]);
+  }
 
   // Sort rows: 1. Division 2. Name A-Z
   const sortedRows = [...reportData.rows].sort((a, b) => {
@@ -184,10 +249,7 @@ export function exportExcel(reportData: any, filename: string): void {
         reportFormatter.formatTime(r.check_out_time),
         reportFormatter.formatFaceVerified(r.face_verified),
         reportFormatter.formatLocationStatus(r.location_status),
-        r.notes || "-",
-        "-",
-        "-",
-        "-"
+        r.notes || "-"
       ]);
     } else {
       semuaGuruData.push([
@@ -195,15 +257,16 @@ export function exportExcel(reportData: any, filename: string): void {
         r.full_name,
         reportFormatter.formatDivision(r.division),
         r.email,
-        "-",
-        r.tepat_waktu,
-        r.terlambat,
-        r.tidak_hadir,
-        r.izin,
-        r.sakit,
-        r.piket_libur,
-        r.score,
-        r.predicate
+        r.tepat_waktu || 0,
+        r.terlambat || 0,
+        r.tidak_hadir || 0,
+        r.izin || 0,
+        r.sakit || 0,
+        r.libur || 0,
+        r.piket_libur || 0,
+        r.score || 0,
+        r.predicate || "-",
+        r.notes || "-"
       ]);
     }
   });
@@ -214,6 +277,7 @@ export function exportExcel(reportData: any, filename: string): void {
   // SHEETS 3-6: TK, SD, SMP, SMA
   // ----------------------------------------------------
   const divSheets: Record<string, XLSX.WorkSheet> = {};
+  const divSheetDataMap: Record<string, any[][]> = {};
 
   divisions.forEach(div => {
     const divRows = sortedRows.filter(r => r.division === div);
@@ -222,23 +286,19 @@ export function exportExcel(reportData: any, filename: string): void {
     if (divRows.length === 0) {
       divSheetData.push(["Belum ada data guru untuk divisi ini."]);
     } else {
-      divSheetData.push([
-        "No",
-        "Nama Guru",
-        "Email",
-        "Status Kehadiran",
-        isDaily ? "Jam Masuk" : "Tepat Waktu",
-        isDaily ? "Jam Keluar" : "Terlambat",
-        isDaily ? "Verifikasi Wajah" : "Alpha",
-        isDaily ? "Verifikasi Lokasi" : "Izin",
-        isDaily ? "Catatan" : "Sakit",
-        isDaily ? "-" : "Piket Libur",
-        "Skor Bulanan",
-        "Predikat"
-      ]);
-
-      divRows.forEach((r, idx) => {
-        if (isDaily) {
+      if (isDaily) {
+        divSheetData.push([
+          "No",
+          "Nama Guru",
+          "Email",
+          "Status Kehadiran",
+          "Jam Masuk",
+          "Jam Keluar",
+          "Verifikasi Wajah",
+          "Verifikasi Lokasi",
+          "Catatan"
+        ]);
+        divRows.forEach((r, idx) => {
           divSheetData.push([
             idx + 1,
             r.full_name,
@@ -248,30 +308,46 @@ export function exportExcel(reportData: any, filename: string): void {
             reportFormatter.formatTime(r.check_out_time),
             reportFormatter.formatFaceVerified(r.face_verified),
             reportFormatter.formatLocationStatus(r.location_status),
-            r.notes || "-",
-            "-",
-            "-",
-            "-"
+            r.notes || "-"
           ]);
-        } else {
+        });
+      } else {
+        divSheetData.push([
+          "No",
+          "Nama Guru",
+          "Email",
+          "Tepat Waktu",
+          "Terlambat",
+          "Alpha",
+          "Izin",
+          "Sakit",
+          "Libur",
+          "Piket Libur",
+          "Skor Bulanan",
+          "Predikat",
+          "Catatan"
+        ]);
+        divRows.forEach((r, idx) => {
           divSheetData.push([
             idx + 1,
             r.full_name,
             r.email,
-            "-",
-            r.tepat_waktu,
-            r.terlambat,
-            r.tidak_hadir,
-            r.izin,
-            r.sakit,
-            r.piket_libur,
-            r.score,
-            r.predicate
+            r.tepat_waktu || 0,
+            r.terlambat || 0,
+            r.tidak_hadir || 0,
+            r.izin || 0,
+            r.sakit || 0,
+            r.libur || 0,
+            r.piket_libur || 0,
+            r.score || 0,
+            r.predicate || "-",
+            r.notes || "-"
           ]);
-        }
-      });
+        });
+      }
     }
     divSheets[div] = XLSX.utils.aoa_to_sheet(divSheetData);
+    divSheetDataMap[div] = divSheetData;
   });
 
   // ----------------------------------------------------
@@ -336,9 +412,9 @@ export function exportExcel(reportData: any, filename: string): void {
     [
       "No",
       "Tanggal",
-      "Kategori",
-      "Nama Agenda/Cuti",
-      "Berlaku Untuk / Nama Guru",
+      "Jenis",
+      "Judul",
+      "Berlaku Untuk",
       "Status Hari / Pengaruh Skor",
       "Catatan"
     ]
@@ -346,13 +422,13 @@ export function exportExcel(reportData: any, filename: string): void {
 
   let liburIdx = 1;
 
-  // 1. Add Holiday Calendar dates
+  // 1. Add Holiday Calendar dates (Includes merged Sundays)
   if (reportData.calendar_holidays && reportData.calendar_holidays.length > 0) {
     reportData.calendar_holidays.forEach((h: any) => {
       liburStatusData.push([
         liburIdx++,
         reportFormatter.formatDate(h.date),
-        "Hari Libur Sekolah",
+        h.type || "Hari Libur Sekolah",
         h.title,
         reportFormatter.formatDivision(h.applies_to),
         h.is_workday === 1 ? "Hari Kerja Khusus" : "Hari Libur Efektif",
@@ -392,10 +468,19 @@ export function exportExcel(reportData: any, filename: string): void {
   }
 
   if (liburStatusData.length === 1) {
-    liburStatusData.push(["Tidak ada agenda hari libur atau status khusus pada periode ini."]);
+    liburStatusData.push(["Tidak ada agenda hari libur atau status khusus pada periode ini.", "", "", "", "", "", ""]);
   }
 
   const wsLiburStatus = XLSX.utils.aoa_to_sheet(liburStatusData);
+
+  // Apply formatting to all worksheets
+  formatWorksheet(wsRingkasan, ringkasanData, true);
+  formatWorksheet(wsSemuaGuru, semuaGuruData, false);
+  divisions.forEach(div => {
+    formatWorksheet(divSheets[div], divSheetDataMap[div], false);
+  });
+  formatWorksheet(wsSkorKehadiran, skorKehadiranData, false);
+  formatWorksheet(wsLiburStatus, liburStatusData, false);
 
   // Add all sheets to the workbook
   XLSX.utils.book_append_sheet(wb, wsRingkasan, "Ringkasan");

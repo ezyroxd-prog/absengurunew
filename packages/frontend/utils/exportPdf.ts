@@ -119,7 +119,7 @@ export async function generatePdf(reportData: any, signerName: string, signerTit
   // 3. Metadata Panel
   const metaX = margin.left;
   const metaWidth = pageWidth - margin.left - margin.right;
-  const metaHeight = isMonthly ? 42 : 32;
+  const metaHeight = isMonthly ? 54 : 32;
 
   doc.setFillColor(248, 249, 250); // bg-slate-50
   doc.setDrawColor(241, 245, 249); // border-slate-100
@@ -161,12 +161,20 @@ export async function generatePdf(reportData: any, signerName: string, signerTit
     doc.text("Total Hari Kerja Efektif:", leftColX, itemY + 20);
     doc.setFont("helvetica", "bold");
     doc.setTextColor(71, 85, 105);
-    doc.text(meta.total_work_days !== undefined && meta.total_work_days !== null ? `${meta.total_work_days} hari` : "-", leftColX + 105, itemY + 20);
+    const workDaysVal = meta.effective_workdays !== undefined ? meta.effective_workdays : meta.total_work_days;
+    const workDaysStr = typeof workDaysVal === "number" ? `${workDaysVal} hari` : (workDaysVal || "-");
+    doc.text(workDaysStr, leftColX + 105, itemY + 20);
+    
+    doc.setFont("helvetica", "oblique");
+    doc.setFontSize(7.5);
+    doc.setTextColor(148, 163, 184); // slate-400
+    doc.text("* Presensi dihitung berdasarkan hari kerja efektif.", leftColX, itemY + 32);
   }
 
   // Right column items
   let rightItemY = currentY + 12;
   doc.setFont("helvetica", "normal");
+  doc.setFontSize(8.5); // restore font size
   doc.setTextColor(100, 116, 139);
   doc.text("Dicetak Pada:", rightColX, rightItemY);
   doc.setFont("helvetica", "bold");
@@ -186,7 +194,9 @@ export async function generatePdf(reportData: any, signerName: string, signerTit
     doc.text("Total Hari Libur:", rightColX, rightItemY + 20);
     doc.setFont("helvetica", "bold");
     doc.setTextColor(71, 85, 105);
-    doc.text(meta.total_libur !== undefined && meta.total_libur !== null ? `${meta.total_libur} hari` : "-", rightColX + 70, rightItemY + 20);
+    const liburVal = meta.holiday_count !== undefined ? meta.holiday_count : meta.total_libur;
+    const liburStr = typeof liburVal === "number" ? `${liburVal} hari` : (liburVal || "-");
+    doc.text(liburStr, rightColX + 70, rightItemY + 20);
   } else if (isScore) {
     doc.setFont("helvetica", "normal");
     doc.setTextColor(100, 116, 139);
@@ -233,7 +243,11 @@ export async function generatePdf(reportData: any, signerName: string, signerTit
     drawMetric(xCoord + colWidth + gapSize, currentY, "Tepat Waktu", String(summary.total_tepat_waktu), [67, 160, 71], [240, 253, 244], [220, 252, 231]);
     drawMetric(xCoord + 2 * (colWidth + gapSize), currentY, "Terlambat", String(summary.total_terlambat), [249, 168, 37], [254, 249, 195], [254, 240, 138]);
     drawMetric(xCoord + 3 * (colWidth + gapSize), currentY, "Alpha", String(summary.total_tidak_hadir), [229, 57, 53], [254, 242, 242], [254, 226, 226]);
-    drawMetric(xCoord + 4 * (colWidth + gapSize), currentY, "Presensi Rerata", `${summary.avg_presence}%`, [30, 136, 229], [239, 246, 255], [219, 234, 254]);
+    
+    const avgPresenceStr = (summary.avg_presence !== undefined && summary.avg_presence !== null && summary.avg_presence !== "-")
+      ? `${summary.avg_presence}%`
+      : "-";
+    drawMetric(xCoord + 4 * (colWidth + gapSize), currentY, "Presensi Rerata", avgPresenceStr, [30, 136, 229], [239, 246, 255], [219, 234, 254]);
   } else if (isScore) {
     drawMetric(xCoord, currentY, "Skor Rerata", String(summary.avg_score), [11, 42, 91], [255, 255, 255], [241, 245, 249]);
     drawMetric(xCoord + colWidth + gapSize, currentY, "Tertinggi", String(summary.highest_score), [67, 160, 71], [240, 253, 244], [220, 252, 231]);
@@ -243,6 +257,60 @@ export async function generatePdf(reportData: any, signerName: string, signerTit
   }
 
   currentY += metricHeight + 15;
+
+  // 4.5. Holiday Section (Monthly report only)
+  if (isMonthly) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9.5);
+    doc.setTextColor(11, 42, 91);
+    doc.text("Daftar Hari Libur / Tidak Dihitung Skor", margin.left, currentY);
+    currentY += 8;
+
+    const holidays = reportData.calendar_holidays || [];
+    if (holidays.length === 0) {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8);
+      doc.setTextColor(100, 116, 139);
+      doc.text("Tidak ada hari libur pada periode ini.", margin.left, currentY);
+      currentY += 15;
+    } else {
+      const holidayHeaders = ["No", "Tanggal", "Keterangan", "Berlaku Untuk"];
+      const holidayRows = holidays.map((h: any, idx: number) => [
+        idx + 1,
+        reportFormatter.formatDate(h.date),
+        h.title,
+        reportFormatter.formatDivision(h.applies_to)
+      ]);
+      
+      autoTable(doc, {
+        startY: currentY,
+        head: [holidayHeaders],
+        body: holidayRows,
+        theme: "striped",
+        headStyles: {
+          fillColor: [71, 85, 105], // Slate Gray
+          textColor: [255, 255, 255],
+          fontSize: 7.5,
+          fontStyle: "bold",
+          halign: "center"
+        },
+        bodyStyles: {
+          fontSize: 7,
+          textColor: [71, 85, 105]
+        },
+        columnStyles: {
+          0: { halign: "center", cellWidth: 25 },
+          1: { halign: "center", cellWidth: 100 },
+          2: { halign: "left" },
+          3: { halign: "center", cellWidth: 100 }
+        },
+        margin: { left: margin.left, right: margin.right },
+        rowPageBreak: "avoid"
+      });
+      
+      currentY = (doc as any).lastAutoTable.finalY + 15;
+    }
+  }
 
   // 5. Build Columns & Rows
   let headers: string[] = [];
@@ -382,15 +450,32 @@ export async function generatePdf(reportData: any, signerName: string, signerTit
 
   // 7. Signature Placement logic
   const finalY = (doc as any).lastAutoTable.finalY || currentY;
-  const signatureHeight = 110;
+  const signatureHeight = 120; // ~42mm
   const bottomMarginLimit = margin.bottom + 10;
   
   let signatureY = 0;
-  if (finalY + signatureHeight > pageHeight - bottomMarginLimit) {
-    doc.addPage();
-    signatureY = 50;
+  if (finalY + signatureHeight <= pageHeight - bottomMarginLimit) {
+    signatureY = finalY + 15;
   } else {
-    signatureY = finalY + 25;
+    doc.addPage();
+    // Draw continued page header for signature page
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9.5);
+    doc.setTextColor(11, 42, 91);
+    
+    let headerText = "Laporan Absensi Guru — Tanda Tangan";
+    if (isDaily) headerText = "Laporan Absensi Harian Guru — Tanda Tangan";
+    else if (isMonthly) headerText = "Rekap Absensi Guru Bulanan — Tanda Tangan";
+    else if (isScore) headerText = "Laporan Skor Kehadiran Guru — Tanda Tangan";
+    
+    doc.text(headerText, margin.left, 28);
+    
+    // Gold line under continued header
+    doc.setDrawColor(212, 175, 55);
+    doc.setLineWidth(1);
+    doc.line(margin.left, 33, pageWidth - margin.right, 33);
+    
+    signatureY = 55;
   }
 
   // Draw Signature Elements

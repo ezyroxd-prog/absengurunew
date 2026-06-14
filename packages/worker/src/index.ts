@@ -612,9 +612,9 @@ async function recomputeTeacherScoreAndSummary(db: D1Database, uid: string, mont
       isEffectiveWorkday = calendarForDay.is_workday === 1;
       isHoliday = calendarForDay.is_workday === 0;
     } else {
-      const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
-      isEffectiveWorkday = !isWeekend;
-      isHoliday = isWeekend;
+      const isSunday = dayOfWeek === 0;
+      isEffectiveWorkday = !isSunday;
+      isHoliday = isSunday;
     }
 
     if (isEffectiveWorkday) {
@@ -2855,6 +2855,41 @@ app.get('/api/admin/reports/teacher-scores', authMiddleware, async (c) => {
   });
 });
 
+function calculateWorkdaysAndHolidays(year: number, month: number, targetDivision: string, calendarDays: any[]) {
+  const prefix = `${year}-${String(month).padStart(2, '0')}`;
+  const daysInMonth = new Date(year, month, 0).getDate();
+  let effective = 0;
+  let holiday = 0;
+  for (let day = 1; day <= daysInMonth; day++) {
+    const dayStr = String(day).padStart(2, '0');
+    const dateStr = `${prefix}-${dayStr}`;
+    const parsedDate = new Date(dateStr);
+    const dayOfWeek = parsedDate.getDay();
+    const isSunday = dayOfWeek === 0;
+
+    const cal = calendarDays.find((h: any) => {
+      if (h.date !== dateStr) return false;
+      const appliesTo = h.applies_to.toLowerCase();
+      return appliesTo === 'all' || appliesTo === targetDivision.toLowerCase();
+    });
+
+    if (cal) {
+      if (cal.is_workday === 0) {
+        holiday++;
+      } else {
+        effective++;
+      }
+    } else {
+      if (isSunday) {
+        holiday++;
+      } else {
+        effective++;
+      }
+    }
+  }
+  return { effective, holiday };
+}
+
 app.get('/api/admin/reports/preview', authMiddleware, async (c) => {
   const jwt = c.get('jwtPayload');
   if (jwt.role !== 'admin') {
@@ -2868,8 +2903,8 @@ app.get('/api/admin/reports/preview', authMiddleware, async (c) => {
   const division = c.req.query('division') || 'all';
 
   let holidayInfo = null;
-  let effectiveWorkdays = 0;
-  let holidayCount = 0;
+  let effectiveWorkdays: any = 0;
+  let holidayCount: any = 0;
 
   if (type === 'daily') {
     if (!date) return c.json({ error: 'Parameter date wajib diisi' }, 400);
@@ -2880,7 +2915,7 @@ app.get('/api/admin/reports/preview', authMiddleware, async (c) => {
     } else {
       const parsedDate = new Date(date);
       const dayOfWeek = parsedDate.getDay();
-      if (dayOfWeek === 0 || dayOfWeek === 6) {
+      if (dayOfWeek === 0) {
         holidayInfo = 'Akhir Pekan (Weekend)';
         holidayCount = 1;
       } else {
@@ -2894,27 +2929,31 @@ app.get('/api/admin/reports/preview', authMiddleware, async (c) => {
       "SELECT * FROM school_calendar WHERE date LIKE ?"
     ).bind(`${prefix}%`).all()).results as any[];
     
-    const daysInMonth = new Date(parseInt(year), parseInt(month), 0).getDate();
-    for (let day = 1; day <= daysInMonth; day++) {
-      const dayStr = String(day).padStart(2, '0');
-      const dateStr = `${prefix}-${dayStr}`;
-      const parsedDate = new Date(dateStr);
-      const dayOfWeek = parsedDate.getDay();
-      const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
-
-      const cal = calendarDays.find((h: any) => {
-        if (h.date !== dateStr) return false;
-        const appliesTo = h.applies_to.toLowerCase();
-        return appliesTo === 'all' || appliesTo === division.toLowerCase();
+    if (division === 'all') {
+      const divisionsList = ['tk', 'sd', 'smp', 'sma'];
+      const results = divisionsList.map(div => {
+        return calculateWorkdaysAndHolidays(parseInt(year!), parseInt(month!), div, calendarDays);
       });
-
-      if (cal) {
-        if (cal.is_workday === 0) holidayCount++;
-        else effectiveWorkdays++;
+      
+      const firstRes = results[0];
+      const allSameEffective = results.every(r => r.effective === firstRes.effective);
+      const allSameHoliday = results.every(r => r.holiday === firstRes.holiday);
+      
+      if (allSameEffective) {
+        effectiveWorkdays = firstRes.effective;
       } else {
-        if (isWeekend) holidayCount++;
-        else effectiveWorkdays++;
+        effectiveWorkdays = "Bervariasi per divisi";
       }
+      
+      if (allSameHoliday) {
+        holidayCount = firstRes.holiday;
+      } else {
+        holidayCount = "Bervariasi per divisi";
+      }
+    } else {
+      const res = calculateWorkdaysAndHolidays(parseInt(year!), parseInt(month!), division, calendarDays);
+      effectiveWorkdays = res.effective;
+      holidayCount = res.holiday;
     }
   }
 
@@ -3094,11 +3133,18 @@ app.get('/api/admin/reports/preview', authMiddleware, async (c) => {
     const totalSakit = rows.reduce((acc, curr) => acc + curr.sakit, 0);
     const totalPiket = rows.reduce((acc, curr) => acc + curr.piket_libur, 0);
     
-    let totalPresencePercentage = 0;
+    let totalAttendedDays = 0;
+    let totalPossibleDays = 0;
     finalScores.forEach((s: any) => {
-      totalPresencePercentage += s.attendance_percentage || 0;
+      const tepat = s.total_tepat_waktu || 0;
+      const telat = s.total_terlambat || 0;
+      const piket = s.total_piket_libur || 0;
+      const workDays = s.total_work_days || 0;
+      
+      totalAttendedDays += (tepat + telat + piket);
+      totalPossibleDays += workDays;
     });
-    const avgPresence = totalGuru > 0 ? Math.round(totalPresencePercentage / totalGuru) : 0;
+    const avgPresence = totalPossibleDays > 0 ? Math.round((totalAttendedDays / totalPossibleDays) * 100) : "-";
 
     reportData = {
       metadata: {
@@ -3228,56 +3274,130 @@ app.get('/api/admin/reports/preview', authMiddleware, async (c) => {
     };
   }
 
-  if (format === 'excel') {
-    let calendarQuery = "SELECT * FROM school_calendar";
-    let calendarParams: any[] = [];
-    if (type === 'daily') {
-      calendarQuery += " WHERE date = ?";
-      calendarParams.push(date);
-    } else {
-      calendarQuery += " WHERE date LIKE ?";
-      calendarParams.push(`${year}-${month}%`);
-    }
-    calendarQuery += " ORDER BY date ASC";
-    const calItems = (await c.env.DB.prepare(calendarQuery).bind(...calendarParams).all()).results as any[];
-
-    let statusQuery = `
-      SELECT ts.*, u.full_name, u.division 
-      FROM teacher_special_statuses ts
-      JOIN users u ON ts.uid = u.uid
-    `;
-    let statusParams: any[] = [];
-    if (type === 'daily') {
-      statusQuery += " WHERE ts.date_start <= ? AND ts.date_end >= ?";
-      statusParams.push(date, date);
-    } else {
-      const prefix = `${year}-${month}`;
-      statusQuery += " WHERE (ts.date_start LIKE ? OR ts.date_end LIKE ? OR (ts.date_start <= ? AND ts.date_end >= ?))";
-      statusParams.push(`${prefix}%`, `${prefix}%`, `${prefix}-31`, `${prefix}-01`);
-    }
-    if (division !== 'all') {
-      statusQuery += " AND u.division = ?";
-      statusParams.push(division);
-    }
-    statusQuery += " ORDER BY ts.date_start ASC";
-    const specItems = (await c.env.DB.prepare(statusQuery).bind(...statusParams).all()).results as any[];
-
-    let eventQuery = "SELECT * FROM official_events";
-    let eventParams: any[] = [];
-    if (type === 'daily') {
-      eventQuery += " WHERE date_start <= ? AND date_end >= ?";
-      eventParams.push(date, date);
-    } else {
-      const prefix = `${year}-${month}`;
-      eventQuery += " WHERE (date_start LIKE ? OR date_end LIKE ? OR (date_start <= ? AND date_end >= ?))";
-      eventParams.push(`${prefix}%`, `${prefix}%`, `${prefix}-31`, `${prefix}-01`);
-    }
-    const evItems = (await c.env.DB.prepare(eventQuery).bind(...eventParams).all()).results as any[];
-
-    reportData.calendar_holidays = calItems || [];
-    reportData.special_statuses = specItems || [];
-    reportData.official_events = evItems || [];
+  let calendarQuery = "SELECT * FROM school_calendar";
+  let calendarParams: any[] = [];
+  if (type === 'daily') {
+    calendarQuery += " WHERE date = ?";
+    calendarParams.push(date);
+  } else {
+    calendarQuery += " WHERE date LIKE ?";
+    calendarParams.push(`${year}-${month}%`);
   }
+  calendarQuery += " ORDER BY date ASC";
+  const calItems = (await c.env.DB.prepare(calendarQuery).bind(...calendarParams).all()).results as any[];
+
+  let statusQuery = `
+    SELECT ts.*, u.full_name, u.division 
+    FROM teacher_special_statuses ts
+    JOIN users u ON ts.uid = u.uid
+  `;
+  let statusParams: any[] = [];
+  if (type === 'daily') {
+    statusQuery += " WHERE ts.date_start <= ? AND ts.date_end >= ?";
+    statusParams.push(date, date);
+  } else {
+    const prefix = `${year}-${month}`;
+    statusQuery += " WHERE (ts.date_start LIKE ? OR ts.date_end LIKE ? OR (ts.date_start <= ? AND ts.date_end >= ?))";
+    statusParams.push(`${prefix}%`, `${prefix}%`, `${prefix}-31`, `${prefix}-01`);
+  }
+  if (division !== 'all') {
+    statusQuery += " AND u.division = ?";
+    statusParams.push(division);
+  }
+  statusQuery += " ORDER BY ts.date_start ASC";
+  const specItems = (await c.env.DB.prepare(statusQuery).bind(...statusParams).all()).results as any[];
+
+  let eventQuery = "SELECT * FROM official_events";
+  let eventParams: any[] = [];
+  if (type === 'daily') {
+    eventQuery += " WHERE date_start <= ? AND date_end >= ?";
+    eventParams.push(date, date);
+  } else {
+    const prefix = `${year}-${month}`;
+    eventQuery += " WHERE (date_start LIKE ? OR date_end LIKE ? OR (date_start <= ? AND date_end >= ?))";
+    eventParams.push(`${prefix}%`, `${prefix}%`, `${prefix}-31`, `${prefix}-01`);
+  }
+  const evItems = (await c.env.DB.prepare(eventQuery).bind(...eventParams).all()).results as any[];
+
+  // Merge calendar calendar_holidays with default Sundays
+  const mergedHolidays: any[] = [];
+  if (type === 'daily') {
+    if (calItems.length > 0) {
+      calItems.forEach((c: any) => {
+        mergedHolidays.push({
+          date: c.date,
+          title: c.title,
+          type: c.is_workday === 1 ? "Ubah Hari Kerja" : "Hari Libur Sekolah",
+          applies_to: c.applies_to || "all",
+          is_workday: c.is_workday,
+          notes: c.notes || "-"
+        });
+      });
+    } else {
+      const parsedDate = new Date(date!);
+      if (parsedDate.getDay() === 0) {
+        mergedHolidays.push({
+          date: date,
+          title: "Hari Ahad (Weekend)",
+          type: "Weekend",
+          applies_to: "all",
+          is_workday: 0,
+          notes: "-"
+        });
+      }
+    }
+  } else {
+    const prefix = `${year}-${month}`;
+    const daysInMonth = new Date(parseInt(year!), parseInt(month!), 0).getDate();
+    
+    // First, add all school_calendar items
+    calItems.forEach((c: any) => {
+      mergedHolidays.push({
+        date: c.date,
+        title: c.title,
+        type: c.is_workday === 1 ? "Ubah Hari Kerja" : "Hari Libur Sekolah",
+        applies_to: c.applies_to || "all",
+        is_workday: c.is_workday,
+        notes: c.notes || "-"
+      });
+    });
+    
+    // Second, add default Sundays if not overridden as workday for all divisions
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dayStr = String(day).padStart(2, '0');
+      const dateStr = `${prefix}-${dayStr}`;
+      const parsedDate = new Date(dateStr);
+      const dayOfWeek = parsedDate.getDay();
+      
+      if (dayOfWeek === 0) { // Sunday
+        const calOverrideForAll = calItems.find((c: any) => c.date === dateStr && c.is_workday === 1 && c.applies_to.toLowerCase() === 'all');
+        if (!calOverrideForAll) {
+          mergedHolidays.push({
+            date: dateStr,
+            title: "Hari Ahad (Weekend)",
+            type: "Weekend",
+            applies_to: "all",
+            is_workday: 0,
+            notes: "-"
+          });
+        }
+      }
+    }
+    mergedHolidays.sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  // Filter based on division
+  if (division !== 'all') {
+    reportData.calendar_holidays = mergedHolidays.filter((h: any) => {
+      const app = h.applies_to.toLowerCase();
+      return app === 'all' || app === division.toLowerCase();
+    });
+  } else {
+    reportData.calendar_holidays = mergedHolidays;
+  }
+
+  reportData.special_statuses = specItems || [];
+  reportData.official_events = evItems || [];
 
   return c.json(reportData);
 });
