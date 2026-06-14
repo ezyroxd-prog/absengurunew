@@ -196,8 +196,11 @@ export default function LocationPickerMap({ value, onChange }: LocationPickerMap
   };
 
   // Search Address handler via Nominatim OpenStreetMap API
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSearch = async (e?: React.FormEvent | React.MouseEvent | React.KeyboardEvent) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
     if (!searchQuery.trim()) return;
 
     setIsSearching(true);
@@ -273,19 +276,27 @@ export default function LocationPickerMap({ value, onChange }: LocationPickerMap
       </div>
 
       {/* 2. Nominatim Search bar */}
-      <form onSubmit={handleSearch} className="relative flex gap-2">
+      <div className="relative flex gap-2">
         <div className="relative flex-1">
           <input
             type="text"
             placeholder="Cari lokasi kegiatan..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                e.stopPropagation();
+                handleSearch(e);
+              }
+            }}
             className="w-full p-2.5 pl-8.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-navy/20"
           />
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3.5" />
         </div>
         <button
-          type="submit"
+          type="button"
+          onClick={handleSearch}
           disabled={isSearching}
           className="px-4 py-2.5 bg-primary-navy hover:bg-primary-navy/90 text-white text-xs font-bold rounded-xl shadow-sm cursor-pointer transition-all active:scale-95 disabled:opacity-50"
         >
@@ -308,7 +319,7 @@ export default function LocationPickerMap({ value, onChange }: LocationPickerMap
             ))}
           </div>
         )}
-      </form>
+      </div>
 
       {/* 3. Preset Quick Buttons */}
       <div className="flex flex-wrap gap-2 items-center">
