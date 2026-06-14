@@ -149,7 +149,15 @@ export const api = {
     lng: number,
     faceVerified: boolean,
     isWithinArea: boolean
-  ): Promise<{ success: boolean; check_in_time: string; status: AttendanceStatus }> {
+  ): Promise<{ 
+    success: boolean; 
+    check_in_time: string; 
+    status: AttendanceStatus; 
+    location_status: string;
+    is_holiday: boolean;
+    holiday_title?: string | null;
+    event_title?: string | null;
+  }> {
     return fetchApi("/api/attendance/check-in", {
       method: "POST",
       body: JSON.stringify({ uid, lat, lng, face_verified: faceVerified, is_within_area: isWithinArea }),
@@ -162,7 +170,13 @@ export const api = {
     lng: number,
     faceVerified: boolean,
     isWithinArea: boolean
-  ): Promise<{ success: boolean; check_out_time: string }> {
+  ): Promise<{ 
+    success: boolean; 
+    check_out_time: string; 
+    location_status: string;
+    checkout_verification_status: string;
+    event_title?: string | null;
+  }> {
     return fetchApi("/api/attendance/check-out", {
       method: "POST",
       body: JSON.stringify({ uid, lat, lng, face_verified: faceVerified, is_within_area: isWithinArea }),
@@ -249,6 +263,141 @@ export const api = {
 
   async getAdminTeacherScoreHistory(uid: string): Promise<any> {
     return fetchApi(`/api/admin/teacher-score-history/${uid}`);
+  },
+
+  // Calendar Methods
+  async getCalendar(month?: string, year?: number): Promise<any[]> {
+    const params = new URLSearchParams();
+    if (month) params.append("month", month);
+    if (year) params.append("year", String(year));
+    return fetchApi(`/api/admin/calendar?${params.toString()}`);
+  },
+
+  async createCalendar(data: {
+    date: string;
+    title: string;
+    type: string;
+    applies_to: string;
+    is_workday: number;
+    notes?: string;
+  }): Promise<any> {
+    return fetchApi("/api/admin/calendar", {
+      method: "POST",
+      body: JSON.stringify(data)
+    });
+  },
+
+  async updateCalendar(id: string, data: {
+    title: string;
+    type: string;
+    applies_to: string;
+    is_workday: number;
+    notes?: string;
+  }): Promise<any> {
+    return fetchApi(`/api/admin/calendar/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(data)
+    });
+  },
+
+  async deleteCalendar(id: string): Promise<any> {
+    return fetchApi(`/api/admin/calendar/${id}`, {
+      method: "DELETE"
+    });
+  },
+
+  async checkCalendarDate(date: string, division: string): Promise<{ is_holiday: boolean; holiday: any }> {
+    return fetchApi(`/api/admin/calendar/check-date?date=${date}&division=${division}`);
+  },
+
+  // Events Methods
+  async getEvents(month?: string, year?: number, division?: string, eventType?: string): Promise<any[]> {
+    const params = new URLSearchParams();
+    if (month) params.append("month", month);
+    if (year) params.append("year", String(year));
+    if (division) params.append("division", division);
+    if (eventType) params.append("event_type", eventType);
+    return fetchApi(`/api/admin/events?${params.toString()}`);
+  },
+
+  async createEvent(data: any): Promise<any> {
+    return fetchApi("/api/admin/events", {
+      method: "POST",
+      body: JSON.stringify(data)
+    });
+  },
+
+  async updateEvent(id: string, data: any): Promise<any> {
+    return fetchApi(`/api/admin/events/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(data)
+    });
+  },
+
+  async deleteEvent(id: string): Promise<any> {
+    return fetchApi(`/api/admin/events/${id}`, {
+      method: "DELETE"
+    });
+  },
+
+  async getActiveEvents(date: string, uid: string): Promise<any[]> {
+    return fetchApi(`/api/admin/events/active?date=${date}&uid=${uid}`);
+  },
+
+  // Special Statuses Methods
+  async getSpecialStatuses(uid?: string, month?: string, year?: number): Promise<any[]> {
+    const params = new URLSearchParams();
+    if (uid) params.append("uid", uid);
+    if (month) params.append("month", month);
+    if (year) params.append("year", String(year));
+    return fetchApi(`/api/admin/teacher-special-statuses?${params.toString()}`);
+  },
+
+  async createSpecialStatus(data: {
+    uid: string;
+    date_start: string;
+    date_end: string;
+    status_type: string;
+    title: string;
+    score_effect: string;
+    notes?: string;
+  }): Promise<any> {
+    return fetchApi("/api/admin/teacher-special-statuses", {
+      method: "POST",
+      body: JSON.stringify(data)
+    });
+  },
+
+  async updateSpecialStatus(id: string, data: {
+    date_start: string;
+    date_end: string;
+    status_type: string;
+    title: string;
+    score_effect: string;
+    notes?: string;
+  }): Promise<any> {
+    return fetchApi(`/api/admin/teacher-special-statuses/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(data)
+    });
+  },
+
+  async deleteSpecialStatus(id: string): Promise<any> {
+    return fetchApi(`/api/admin/teacher-special-statuses/${id}`, {
+      method: "DELETE"
+    });
+  },
+
+  // Verification Methods
+  async getCheckoutVerifications(status = "pending"): Promise<any[]> {
+    return fetchApi(`/api/admin/checkout-verifications?status=${status}`);
+  },
+
+  async verifyCheckoutLocation(attendanceId: string, status: "approved" | "rejected", notes?: string): Promise<any> {
+    return fetchApi(`/api/admin/checkout-verifications/${attendanceId}`, {
+      method: "PUT",
+      body: JSON.stringify({ status, notes })
+    });
   },
 
   getAbsoluteImageUrl(relativeUrl: string | undefined | null): string {

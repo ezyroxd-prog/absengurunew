@@ -133,6 +133,102 @@ export default function TeacherProfileDrawer({
     }
   };
 
+  const [showSpecialStatusForm, setShowSpecialStatusForm] = useState<boolean>(false);
+  const [statusDateStart, setStatusDateStart] = useState<string>("");
+  const [statusDateEnd, setStatusDateEnd] = useState<string>("");
+  const [statusType, setStatusType] = useState<string>("cuti_disetujui");
+  const [statusTitle, setStatusTitle] = useState<string>("");
+  const [statusScoreEffect, setStatusScoreEffect] = useState<string>("no_penalty");
+  const [statusNotes, setStatusNotes] = useState<string>("");
+  const [submittingStatus, setSubmittingStatus] = useState<boolean>(false);
+  const [statusMessage, setStatusMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  const [specialStatusesList, setSpecialStatusesList] = useState<any[]>([]);
+  const [loadingStatuses, setLoadingStatuses] = useState<boolean>(false);
+
+  const loadSpecialStatuses = async () => {
+    if (!teacher?.uid) return;
+    try {
+      setLoadingStatuses(true);
+      const data = await api.getSpecialStatuses(teacher.uid);
+      setSpecialStatusesList(data || []);
+    } catch (e) {
+      console.error("Failed to load special statuses:", e);
+    } finally {
+      setLoadingStatuses(false);
+    }
+  };
+
+  useEffect(() => {
+    if (open && teacher?.uid) {
+      loadSpecialStatuses();
+    }
+  }, [open, teacher?.uid]);
+
+  const handleStatusTypeChange = (type: string) => {
+    setStatusType(type);
+    if (['izin', 'sakit'].includes(type)) {
+      setStatusScoreEffect('small_penalty');
+    } else {
+      setStatusScoreEffect('no_penalty');
+    }
+  };
+
+  const handleSaveSpecialStatus = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!statusDateStart || !statusDateEnd || !statusTitle) {
+      setStatusMessage({ type: "error", text: "Mohon lengkapi semua parameter wajib." });
+      return;
+    }
+
+    setSubmittingStatus(true);
+    setStatusMessage(null);
+    try {
+      await api.createSpecialStatus({
+        uid: teacher.uid,
+        date_start: statusDateStart,
+        date_end: statusDateEnd,
+        status_type: statusType,
+        title: statusTitle,
+        score_effect: statusScoreEffect,
+        notes: statusNotes
+      });
+      setStatusMessage({ type: "success", text: "Status khusus berhasil ditambahkan." });
+      
+      // Reset inputs
+      setStatusDateStart("");
+      setStatusDateEnd("");
+      setStatusTitle("");
+      setStatusNotes("");
+      
+      // Reload list and score history
+      await loadSpecialStatuses();
+      await reloadScoreHistory();
+      
+      // Close form after a short delay
+      setTimeout(() => {
+        setShowSpecialStatusForm(false);
+        setStatusMessage(null);
+      }, 1500);
+    } catch (err: any) {
+      console.error("Gagal menyimpan status khusus:", err);
+      setStatusMessage({ type: "error", text: err?.message || "Gagal menyimpan status khusus." });
+    } finally {
+      setSubmittingStatus(false);
+    }
+  };
+
+  const handleDeleteSpecialStatus = async (id: string) => {
+    if (!confirm("Apakah Anda yakin ingin menghapus status khusus ini?")) return;
+    try {
+      await api.deleteSpecialStatus(id);
+      await loadSpecialStatuses();
+      await reloadScoreHistory();
+    } catch (err: any) {
+      alert("Gagal menghapus status khusus: " + (err?.message || err));
+    }
+  };
+
   // Keyboard accessibility: Close with Escape key
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -490,6 +586,175 @@ export default function TeacherProfileDrawer({
               <div className="text-center py-6 border border-dashed border-slate-100 rounded-2xl">
                 <Sparkles className="w-10 h-10 text-slate-200 mx-auto mb-2" />
                 <p className="text-xs text-slate-400 font-medium">Belum ada perhitungan skor kinerja untuk bulan ini.</p>
+              </div>
+            )}
+          </div>
+
+          {/* Section: Status Khusus / Cuti / Tugas */}
+          <div className="bg-white rounded-3xl p-5 border border-slate-100/60 shadow-sm space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-50 pb-2">
+              <h4 className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-primary-navy" /> Status Khusus / Cuti
+              </h4>
+              {isAdminManagement && (
+                <button
+                  onClick={() => setShowSpecialStatusForm(!showSpecialStatusForm)}
+                  className="py-1 px-2.5 bg-primary-navy text-white text-[9px] font-bold rounded-lg hover:bg-opacity-90 transition-all flex items-center gap-1 active:scale-95 cursor-pointer font-sans"
+                >
+                  {showSpecialStatusForm ? "Batal" : "Atur Status"}
+                </button>
+              )}
+            </div>
+
+            {showSpecialStatusForm && (
+              <form onSubmit={handleSaveSpecialStatus} className="bg-slate-50 rounded-2xl p-4 border border-slate-155 space-y-3 font-sans text-xs">
+                <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                  Atur Status Khusus Baru
+                </div>
+
+                {statusMessage && (
+                  <div className={`p-2.5 rounded-lg border font-bold text-[10px] ${
+                    statusMessage.type === "success" ? "bg-green-50 border-green-150 text-green-700" : "bg-rose-50 border-rose-150 text-rose-700"
+                  }`}>
+                    {statusMessage.text}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1">Mulai</label>
+                    <input
+                      type="date"
+                      value={statusDateStart}
+                      onChange={(e) => setStatusDateStart(e.target.value)}
+                      className="w-full py-1.5 px-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-700 focus:outline-none"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1">Selesai</label>
+                    <input
+                      type="date"
+                      value={statusDateEnd}
+                      onChange={(e) => setStatusDateEnd(e.target.value)}
+                      className="w-full py-1.5 px-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-700 focus:outline-none"
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1">Jenis Status</label>
+                  <select
+                    value={statusType}
+                    onChange={(e) => handleStatusTypeChange(e.target.value)}
+                    className="w-full py-1.5 px-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-700 focus:outline-none"
+                  >
+                    <option value="cuti_disetujui">Cuti Disetujui</option>
+                    <option value="tugas_sekolah">Tugas Sekolah</option>
+                    <option value="pelatihan">Pelatihan / Diklat</option>
+                    <option value="rapat_gabungan">Rapat Gabungan</option>
+                    <option value="izin">Izin</option>
+                    <option value="sakit">Sakit</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1">Judul / Keterangan</label>
+                  <input
+                    type="text"
+                    value={statusTitle}
+                    onChange={(e) => setStatusTitle(e.target.value)}
+                    placeholder="Contoh: Diklat Guru Penggerak"
+                    className="w-full py-1.5 px-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-700 focus:outline-none"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1">Dampak Skor</label>
+                  <select
+                    value={statusScoreEffect}
+                    onChange={(e) => setStatusScoreEffect(e.target.value)}
+                    className="w-full py-1.5 px-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-700 focus:outline-none"
+                  >
+                    <option value="no_penalty">Tidak mengurangi skor (Bebas Denda)</option>
+                    <option value="small_penalty">Mengurangi ringan (Izin/Sakit normal)</option>
+                    <option value="normal_penalty">Mengikuti aturan normal (Alpa jika absen)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1">Catatan Tambahan</label>
+                  <textarea
+                    value={statusNotes}
+                    onChange={(e) => setStatusNotes(e.target.value)}
+                    placeholder="Catatan opsional..."
+                    rows={2}
+                    className="w-full py-1.5 px-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-700 focus:outline-none"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submittingStatus}
+                  className="w-full py-2 bg-primary-navy text-white text-xs font-bold rounded-lg hover:bg-opacity-95 transition-all flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  {submittingStatus ? <Loader2 className="w-3 animate-spin text-white" /> : "Simpan Status Khusus"}
+                </button>
+              </form>
+            )}
+
+            {loadingStatuses ? (
+              <div className="py-4 text-center text-slate-400 text-xs">
+                <Loader2 className="w-4 h-4 animate-spin mx-auto mb-1" />
+                <span>Memuat status...</span>
+              </div>
+            ) : specialStatusesList.length === 0 ? (
+              <p className="text-center py-2 text-[10px] text-slate-400 font-medium font-sans">
+                Tidak ada status khusus yang aktif saat ini.
+              </p>
+            ) : (
+              <div className="space-y-2.5 font-sans">
+                {specialStatusesList.map((st: any) => (
+                  <div key={st.id} className="bg-slate-50/70 p-3 rounded-xl border border-slate-100/50 flex flex-col gap-1 text-[11px] relative">
+                    <div className="flex items-center justify-between font-bold">
+                      <span className="text-slate-800">{st.title}</span>
+                      <span className={`px-2 py-0.5 rounded-lg text-[8px] font-black uppercase ${
+                        st.status_type === 'cuti_disetujui' ? 'bg-emerald-50 text-emerald-700' :
+                        st.status_type === 'tugas_sekolah' ? 'bg-blue-50 text-blue-700' :
+                        st.status_type === 'pelatihan' ? 'bg-violet-50 text-violet-700' :
+                        st.status_type === 'rapat_gabungan' ? 'bg-purple-50 text-purple-700' :
+                        'bg-amber-50 text-amber-700'
+                      }`}>
+                        {st.status_type.replace('_', ' ')}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-slate-500 font-medium">
+                      Tanggal: <span className="font-bold">{formatDateLabel(st.date_start)} - {formatDateLabel(st.date_end)}</span>
+                    </div>
+                    <div className="text-[10px] text-slate-500 font-medium">
+                      Dampak Skor: <span className="font-bold text-slate-700">
+                        {st.score_effect === 'no_penalty' ? 'Bebas Denda ✓' :
+                         st.score_effect === 'small_penalty' ? 'Potongan Ringan' : 'Aturan Normal'}
+                      </span>
+                    </div>
+                    {st.notes && (
+                      <div className="text-[10px] text-slate-400 italic mt-0.5 border-t border-slate-100 pt-1">
+                        Catatan: {st.notes}
+                      </div>
+                    )}
+                    {isAdminManagement && (
+                      <button
+                        onClick={() => handleDeleteSpecialStatus(st.id)}
+                        className="absolute right-3 bottom-3 p-1 text-slate-400 hover:text-red-danger transition-colors cursor-pointer"
+                        title="Hapus Status"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
           </div>

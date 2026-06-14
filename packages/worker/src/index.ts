@@ -447,14 +447,104 @@ app.delete('/api/teachers/:uid', authMiddleware, async (c) => {
 
 
 // Scoring & Summary Helpers
-function getWeekdaysInMonth(month: number, year: number): number {
-  const daysInMonth = new Date(year, month, 0).getDate();
-  let count = 0;
-  for (let d = 1; d <= daysInMonth; d++) {
-    const day = new Date(year, month - 1, d).getDay();
-    if (day !== 0 && day !== 6) count++;
+const DIVISION_LOCATIONS = {
+  tk: {
+    label: "TK",
+    name: "TK Sekolah Alam Al-Karim",
+    latitude: -6.189415796580506,
+    longitude: 106.66954906759591,
+    radiusMeters: 100
+  },
+  sd: {
+    label: "SD",
+    name: "SD Sekolah Alam Al-Karim",
+    latitude: -5.397390509849783,
+    longitude: 105.1937669096419,
+    radiusMeters: 100
+  },
+  smp: {
+    label: "SMP",
+    name: "SMP Sekolah Alam Al-Karim",
+    latitude: -5.39832747662437,
+    longitude: 105.19166139654126,
+    radiusMeters: 100
+  },
+  sma: {
+    label: "SMA",
+    name: "SMA Sekolah Alam Al-Karim",
+    latitude: -5.39832747662437,
+    longitude: 105.19166139654126,
+    radiusMeters: 100
   }
-  return count > 0 ? count : 20;
+};
+
+function calculateDistanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000; // Radius of the Earth in meters
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lng2 - lng1) * Math.PI) / 180;
+  
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
+async function checkHolidayForDivision(db: D1Database, dateStr: string, division: string): Promise<any> {
+  const calendarDays = await db.prepare(
+    `SELECT * FROM school_calendar WHERE date = ?`
+  ).bind(dateStr).all();
+  
+  if (!calendarDays.results || calendarDays.results.length === 0) {
+    return null;
+  }
+  
+  const holiday = calendarDays.results.find((h: any) => {
+    const appliesTo = h.applies_to.toLowerCase();
+    const div = division.toLowerCase();
+    return appliesTo === 'all' || appliesTo === div;
+  });
+  
+  return holiday || null;
+}
+
+async function getActiveEventsForTeacher(db: D1Database, uid: string, division: string, dateStr: string): Promise<any[]> {
+  const { results: events } = await db.prepare(
+    `SELECT * FROM official_events WHERE date_start <= ? AND date_end >= ?`
+  ).bind(dateStr, dateStr).all();
+  
+  return (events || []).filter((event: any) => {
+    if (event.applies_to === 'all') return true;
+    if (event.applies_to === 'division') {
+      try {
+        const divisions = JSON.parse(event.allowed_divisions || '[]');
+        return divisions.includes(division);
+      } catch (e) {
+        return false;
+      }
+    }
+    if (event.applies_to === 'selected_teachers') {
+      try {
+        const uids = JSON.parse(event.allowed_teacher_uids || '[]');
+        return uids.includes(uid);
+      } catch (e) {
+        return false;
+      }
+    }
+    return false;
+  });
+}
+
+async function getSpecialStatusForTeacher(db: D1Database, uid: string, dateStr: string): Promise<any> {
+  const status = await db.prepare(
+    `SELECT * FROM teacher_special_statuses 
+     WHERE uid = ? AND date_start <= ? AND date_end >= ?`
+  ).bind(uid, dateStr, dateStr).first();
+  return status;
 }
 
 function timeStringToMinutes(timeStr: string): number {
@@ -464,7 +554,7 @@ function timeStringToMinutes(timeStr: string): number {
 
 async function recomputeTeacherScoreAndSummary(db: D1Database, uid: string, month: string, year: number) {
   // Fetch teacher profile
-  const teacher = await db.prepare('SELECT * FROM users WHERE uid = ? AND is_deleted = 0').bind(uid).first();
+  const teacher = await db.prepare('SELECT * FROM users WHERE uid = ? AND is_deleted = 0').bind(uid).first() as any;
   if (!teacher) return;
 
   const prefix = `${year}-${month}`;
@@ -474,7 +564,15 @@ async function recomputeTeacherScoreAndSummary(db: D1Database, uid: string, mont
     "SELECT * FROM attendance WHERE uid = ? AND date LIKE ?"
   ).bind(uid, `${prefix}%`).all();
 
-  const totalWorkDays = getWeekdaysInMonth(parseInt(month), year);
+  // Fetch all calendar overrides for this month
+  const { results: calendarDays } = await db.prepare(
+    `SELECT * FROM school_calendar WHERE date LIKE ?`
+  ).bind(`${prefix}%`).all();
+
+  // Fetch all special statuses for this teacher
+  const { results: specialStatuses } = await db.prepare(
+    `SELECT * FROM teacher_special_statuses WHERE uid = ?`
+  ).bind(uid).all();
 
   let tepatWaktuCount = 0;
   let terlambatCount = 0;
@@ -482,39 +580,125 @@ async function recomputeTeacherScoreAndSummary(db: D1Database, uid: string, mont
   let izinCount = 0;
   let sakitCount = 0;
   let missingCheckOutCount = 0;
+  
+  let totalLiburCount = 0;
+  let totalPiketLiburCount = 0;
+  let totalCutiDisetujuiCount = 0;
+  let totalTugasSekolahCount = 0;
+  let totalPelatihanCount = 0;
 
   const { dateStr: todayStr, timeStr: timeNowStr } = getJakartaDateTime();
 
   const daysInMonth = new Date(year, parseInt(month), 0).getDate();
+  let totalWorkDays = 0;
+
   for (let d = 1; d <= daysInMonth; d++) {
     const dayDateStr = `${year}-${month}-${String(d).padStart(2, '0')}`;
     const dateObj = new Date(year, parseInt(month) - 1, d);
     const dayOfWeek = dateObj.getDay();
-    if (dayOfWeek === 0 || dayOfWeek === 6) continue; // Skip weekend
+
+    // Check school_calendar for this day date
+    const calendarForDay = calendarDays.find((h: any) => {
+      if (h.date !== dayDateStr) return false;
+      const appliesTo = h.applies_to.toLowerCase();
+      const div = (teacher.division || 'sd').toLowerCase();
+      return appliesTo === 'all' || appliesTo === div;
+    });
+
+    let isEffectiveWorkday = false;
+    let isHoliday = false;
+
+    if (calendarForDay) {
+      isEffectiveWorkday = calendarForDay.is_workday === 1;
+      isHoliday = calendarForDay.is_workday === 0;
+    } else {
+      const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+      isEffectiveWorkday = !isWeekend;
+      isHoliday = isWeekend;
+    }
+
+    if (isEffectiveWorkday) {
+      totalWorkDays++;
+    } else {
+      if (dayDateStr <= todayStr) {
+        totalLiburCount++;
+      }
+    }
 
     if (dayDateStr > todayStr) continue; // Future
 
+    // Special status on this date
+    const specialStatus = specialStatuses.find((s: any) => {
+      return s.date_start <= dayDateStr && s.date_end >= dayDateStr;
+    });
+
     const r = records.find((rec: any) => rec.date === dayDateStr);
+
     if (r) {
-      if (r.status === 'tepat_waktu') tepatWaktuCount++;
-      else if (r.status === 'terlambat') terlambatCount++;
-      else if (r.status === 'tidak_hadir') tidakHadirCount++;
-      else if (r.status === 'izin') izinCount++;
-      else if (r.status === 'sakit') sakitCount++;
+      // Teacher has an attendance record
+      if (r.status === 'piket_libur') {
+        totalPiketLiburCount++;
+      } else if (r.status === 'tepat_waktu') {
+        tepatWaktuCount++;
+      } else if (r.status === 'terlambat') {
+        terlambatCount++;
+      } else if (r.status === 'izin') {
+        izinCount++;
+      } else if (r.status === 'sakit') {
+        sakitCount++;
+      } else if (r.status === 'tidak_hadir') {
+        // Only count as Alpha if it was a workday AND no special status overrides it
+        const hasNoPenaltyStatus = specialStatus && specialStatus.score_effect === 'no_penalty';
+        const hasSmallPenaltyStatus = specialStatus && specialStatus.score_effect === 'small_penalty';
+        
+        if (hasNoPenaltyStatus) {
+          if (specialStatus.status_type === 'cuti_disetujui') totalCutiDisetujuiCount++;
+          else if (specialStatus.status_type === 'tugas_sekolah') totalTugasSekolahCount++;
+          else if (specialStatus.status_type === 'pelatihan') totalPelatihanCount++;
+        } else if (hasSmallPenaltyStatus) {
+          if (specialStatus.status_type === 'izin') izinCount++;
+          else if (specialStatus.status_type === 'sakit') sakitCount++;
+        } else {
+          if (!isHoliday) {
+            tidakHadirCount++;
+          }
+        }
+      }
 
       // Check missing check-out
       if (r.check_in_time && !r.check_out_time && r.status !== 'tidak_hadir' && r.status !== 'izin' && r.status !== 'sakit') {
-        const isToday = dayDateStr === todayStr;
-        if (!isToday || (isToday && timeNowStr > '17:00')) {
-          missingCheckOutCount++;
+        const isHolidayOrNoPenalty = isHoliday || (specialStatus && specialStatus.score_effect === 'no_penalty');
+        const isVerificationPendingOrApproved = r.checkout_verification_status === 'pending' || r.checkout_verification_status === 'approved' || r.checkout_verification_status === 'not_required';
+        
+        if (!isHolidayOrNoPenalty && !isVerificationPendingOrApproved) {
+          const isToday = dayDateStr === todayStr;
+          if (!isToday || (isToday && timeNowStr > '17:00')) {
+            missingCheckOutCount++;
+          }
         }
       }
     } else {
-      // Padded / missing
+      // Padded / missing check-in
       const isPast = dayDateStr < todayStr;
       const isTodayAfterLimit = dayDateStr === todayStr && timeNowStr > '09:00';
+      
       if (isPast || isTodayAfterLimit) {
-        tidakHadirCount++;
+        if (specialStatus) {
+          if (specialStatus.score_effect === 'no_penalty') {
+            if (specialStatus.status_type === 'cuti_disetujui') totalCutiDisetujuiCount++;
+            else if (specialStatus.status_type === 'tugas_sekolah') totalTugasSekolahCount++;
+            else if (specialStatus.status_type === 'pelatihan') totalPelatihanCount++;
+          } else if (specialStatus.score_effect === 'small_penalty') {
+            if (specialStatus.status_type === 'izin') izinCount++;
+            else if (specialStatus.status_type === 'sakit') sakitCount++;
+          } else {
+            tidakHadirCount++;
+          }
+        } else {
+          if (!isHoliday) {
+            tidakHadirCount++;
+          }
+        }
       }
     }
   }
@@ -544,8 +728,8 @@ async function recomputeTeacherScoreAndSummary(db: D1Database, uid: string, mont
   // Insert/Replace in teacher_scores
   await db.prepare(
     `INSERT OR REPLACE INTO teacher_scores 
-     (id, uid, full_name, division, division_label, month, year, total_work_days, total_tepat_waktu, total_terlambat, total_tidak_hadir, total_izin, total_sakit, total_check_out_missing, attendance_percentage, punctuality_percentage, score, predicate, notes, generated_at, updated_at) 
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Generated automatically', ?, ?)`
+     (id, uid, full_name, division, division_label, month, year, total_work_days, total_tepat_waktu, total_terlambat, total_tidak_hadir, total_izin, total_sakit, total_check_out_missing, total_libur, total_piket_libur, total_cuti_disetujui, total_tugas_sekolah, total_pelatihan, attendance_percentage, punctuality_percentage, score, predicate, notes, generated_at, updated_at) 
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Generated automatically', ?, ?)`
   ).bind(
     scoreId,
     uid,
@@ -561,6 +745,11 @@ async function recomputeTeacherScoreAndSummary(db: D1Database, uid: string, mont
     izinCount,
     sakitCount,
     missingCheckOutCount,
+    totalLiburCount,
+    totalPiketLiburCount,
+    totalCutiDisetujuiCount,
+    totalTugasSekolahCount,
+    totalPelatihanCount,
     attendance_percentage,
     punctuality_percentage,
     score,
@@ -583,7 +772,7 @@ async function recomputeTeacherScoreAndSummary(db: D1Database, uid: string, mont
     tepatWaktuCount,
     terlambatCount,
     tidakHadirCount,
-    records.length || 20,
+    totalWorkDays,
     now,
     now
   ).run();
@@ -648,13 +837,13 @@ app.post('/api/attendance/check-in', authMiddleware, async (c) => {
   }
 
   const { dateStr, timeStr } = getJakartaDateTime();
-  const minutes = timeStringToMinutes(timeStr);
-  const limitMinutes = timeStringToMinutes('07:30');
-  const status = minutes < limitMinutes ? 'tepat_waktu' : 'terlambat';
+  const teacher = await c.env.DB.prepare('SELECT * FROM users WHERE uid = ? AND is_deleted = 0').bind(uid).first() as any;
+  if (!teacher) {
+    return c.json({ error: 'Guru tidak ditemukan' }, 404);
+  }
 
-  const teacher = await c.env.DB.prepare('SELECT * FROM users WHERE uid = ? AND is_deleted = 0').bind(uid).first();
-  const division = teacher?.division || 'sd';
-  const divisionLocationName = teacher?.division_location_name || 'SD Sekolah Alam Al-Karim';
+  const division = teacher.division || 'sd';
+  const divisionLocationName = teacher.division_location_name || 'SD Sekolah Alam Al-Karim';
 
   const attId = `${uid}_${dateStr}`;
   const now = new Date().toISOString();
@@ -665,12 +854,82 @@ app.post('/api/attendance/check-in', authMiddleware, async (c) => {
     return c.json({ error: 'Anda sudah melakukan Check-In hari ini.' }, 400);
   }
 
-  const notes = face_verified && is_within_area ? 'Hadir Mandiri' : 'Butuh konfirmasi admin';
+  // 1. Holiday Check
+  const holiday = await checkHolidayForDivision(c.env.DB, dateStr, division);
+  const isTodayHoliday = holiday && holiday.is_workday === 0;
+
+  // Status calculation
+  let status = 'tepat_waktu';
+  let isHolidayVal = 0;
+  let holidayTitle = null;
+
+  if (isTodayHoliday) {
+    status = 'piket_libur';
+    isHolidayVal = 1;
+    holidayTitle = holiday.title;
+  } else {
+    const minutes = timeStringToMinutes(timeStr);
+    const limitMinutes = timeStringToMinutes('07:30');
+    status = minutes < limitMinutes ? 'tepat_waktu' : 'terlambat';
+  }
+
+  // 2. Coordinate Geofencing Check
+  let computedIsWithinArea = false;
+  let locationStatus = 'outside_allowed_location';
+  let eventId = null;
+  let eventTitle = null;
+
+  // Get teacher's division location coordinates
+  const divConfig = DIVISION_LOCATIONS[division as keyof typeof DIVISION_LOCATIONS] || DIVISION_LOCATIONS.sd;
+  const distanceToDiv = calculateDistanceMeters(lat, lng, divConfig.latitude, divConfig.longitude);
+  
+  if (distanceToDiv <= divConfig.radiusMeters) {
+    computedIsWithinArea = true;
+    locationStatus = 'valid_division_location';
+  } else {
+    // Check active events that allow check-in
+    const activeEvents = await getActiveEventsForTeacher(c.env.DB, uid, division, dateStr);
+    const matchingEvent = activeEvents.find((e: any) => {
+      if (e.allow_check_in !== 1 || e.latitude === null || e.longitude === null) return false;
+      const d = calculateDistanceMeters(lat, lng, e.latitude, e.longitude);
+      return d <= (e.radius_meters || 100);
+    });
+
+    if (matchingEvent) {
+      computedIsWithinArea = true;
+      locationStatus = 'valid_event_location';
+      eventId = matchingEvent.id;
+      eventTitle = matchingEvent.title;
+    }
+  }
+
+  // Fallback for simulation / bypass
+  if (!computedIsWithinArea && is_within_area) {
+    computedIsWithinArea = true;
+    locationStatus = 'valid_division_location'; // simulation fallback
+  }
+
+  // Block check-in if not in valid coordinates
+  if (!computedIsWithinArea) {
+    return c.json({ 
+      error: `Gagal Check-In: Anda berada di luar area divisi ${divConfig.label}. Jarak Anda: ${Math.round(distanceToDiv)} meter dari ${divConfig.name}.` 
+    }, 400);
+  }
+
+  // Notes calculation
+  let notes = 'Hadir Mandiri';
+  if (status === 'piket_libur') {
+    notes = `Piket Hari Libur: ${holidayTitle}`;
+  } else if (locationStatus === 'valid_event_location') {
+    notes = `Hadir di Kegiatan Resmi: ${eventTitle}`;
+  } else if (!face_verified) {
+    notes = 'Butuh konfirmasi admin';
+  }
 
   await c.env.DB.prepare(
     `INSERT INTO attendance 
-     (id, uid, date, division, location_name, check_in_time, lat_in, lng_in, face_verified_in, is_within_area, status, notes, created_at, updated_at) 
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     (id, uid, date, division, location_name, check_in_time, lat_in, lng_in, face_verified_in, is_within_area, status, notes, is_holiday, holiday_title, event_id, event_title, location_status, checkout_verification_status, created_at, updated_at) 
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(
     attId,
     uid,
@@ -681,9 +940,15 @@ app.post('/api/attendance/check-in', authMiddleware, async (c) => {
     lat,
     lng,
     face_verified ? 1 : 0,
-    is_within_area ? 1 : 0,
+    computedIsWithinArea ? 1 : 0,
     status,
     notes,
+    isHolidayVal,
+    holidayTitle,
+    eventId,
+    eventTitle,
+    locationStatus,
+    'not_required',
     now,
     now
   ).run();
@@ -691,7 +956,15 @@ app.post('/api/attendance/check-in', authMiddleware, async (c) => {
   const [yearStr, monthStr] = dateStr.split('-');
   await recomputeTeacherScoreAndSummary(c.env.DB, uid, monthStr, parseInt(yearStr));
 
-  return c.json({ success: true, check_in_time: timeStr, status });
+  return c.json({ 
+    success: true, 
+    check_in_time: timeStr, 
+    status, 
+    location_status: locationStatus,
+    is_holiday: isTodayHoliday,
+    holiday_title: holidayTitle,
+    event_title: eventTitle
+  });
 });
 
 app.post('/api/attendance/check-out', authMiddleware, async (c) => {
@@ -705,7 +978,7 @@ app.post('/api/attendance/check-out', authMiddleware, async (c) => {
   const { dateStr, timeStr } = getJakartaDateTime();
   const attId = `${uid}_${dateStr}`;
 
-  const existing = await c.env.DB.prepare('SELECT * FROM attendance WHERE id = ?').bind(attId).first();
+  const existing = await c.env.DB.prepare('SELECT * FROM attendance WHERE id = ?').bind(attId).first() as any;
   if (!existing) {
     return c.json({ error: 'Anda harus melakukan Check-In terlebih dahulu hari ini.' }, 400);
   }
@@ -714,22 +987,93 @@ app.post('/api/attendance/check-out', authMiddleware, async (c) => {
     return c.json({ error: 'Anda sudah melakukan Check-Out hari ini.' }, 400);
   }
 
+  const division = existing.division || 'sd';
   const now = new Date().toISOString();
+
+  // 1. Check coordinates
+  let computedIsWithinArea = false;
+  let locationStatus = 'outside_allowed_location';
+  let checkoutVerificationStatus = 'pending';
+  let eventId = null;
+  let eventTitle = null;
+
+  // Check division location
+  const divConfig = DIVISION_LOCATIONS[division as keyof typeof DIVISION_LOCATIONS] || DIVISION_LOCATIONS.sd;
+  const distanceToDiv = calculateDistanceMeters(lat, lng, divConfig.latitude, divConfig.longitude);
+  
+  if (distanceToDiv <= divConfig.radiusMeters) {
+    computedIsWithinArea = true;
+    locationStatus = 'valid_division_location';
+    checkoutVerificationStatus = 'not_required';
+  } else {
+    // Check if within any active official_events that allow check-out
+    const activeEvents = await getActiveEventsForTeacher(c.env.DB, uid, division, dateStr);
+    const matchingEvent = activeEvents.find((e: any) => {
+      if (e.allow_check_out !== 1 || e.latitude === null || e.longitude === null) return false;
+      const d = calculateDistanceMeters(lat, lng, e.latitude, e.longitude);
+      return d <= (e.radius_meters || 100);
+    });
+
+    if (matchingEvent) {
+      computedIsWithinArea = true;
+      locationStatus = 'valid_event_location';
+      checkoutVerificationStatus = 'not_required';
+      eventId = matchingEvent.id;
+      eventTitle = matchingEvent.title;
+    } else {
+      // Check if within *any* approved Al-Karim division location (TK, SD, SMP/SMA)
+      let matchedAlKarim = null;
+      for (const [divKey, config] of Object.entries(DIVISION_LOCATIONS)) {
+        const d = calculateDistanceMeters(lat, lng, config.latitude, config.longitude);
+        if (d <= config.radiusMeters) {
+          matchedAlKarim = config;
+          break;
+        }
+      }
+
+      if (matchedAlKarim) {
+        computedIsWithinArea = true;
+        locationStatus = 'valid_alkarim_location';
+        checkoutVerificationStatus = 'not_required';
+      } else {
+        // Outside all boundaries
+        computedIsWithinArea = false;
+        locationStatus = 'outside_allowed_location';
+        checkoutVerificationStatus = 'pending';
+      }
+    }
+  }
+
+  // Fallback for simulation / bypass
+  if (!computedIsWithinArea && is_within_area) {
+    computedIsWithinArea = true;
+    locationStatus = 'valid_division_location'; // simulation fallback
+    checkoutVerificationStatus = 'not_required';
+  }
+
   await c.env.DB.prepare(
     `UPDATE attendance SET 
-     check_out_time = ?, 
-     lat_out = ?, 
-     lng_out = ?, 
-     face_verified_out = ?, 
-     is_within_area = ?, 
-     updated_at = ? 
+      check_out_time = ?, 
+      lat_out = ?, 
+      lng_out = ?, 
+      face_verified_out = ?, 
+      is_within_area = ?, 
+      location_status = ?,
+      checkout_verification_status = ?,
+      event_id = COALESCE(?, event_id),
+      event_title = COALESCE(?, event_title),
+      updated_at = ? 
      WHERE id = ?`
   ).bind(
     timeStr,
     lat,
     lng,
     face_verified ? 1 : 0,
-    (existing.is_within_area === 1 && is_within_area) ? 1 : 0,
+    (existing.is_within_area === 1 && computedIsWithinArea) ? 1 : 0,
+    locationStatus,
+    checkoutVerificationStatus,
+    eventId,
+    eventTitle,
     now,
     attId
   ).run();
@@ -737,7 +1081,13 @@ app.post('/api/attendance/check-out', authMiddleware, async (c) => {
   const [yearStr, monthStr] = dateStr.split('-');
   await recomputeTeacherScoreAndSummary(c.env.DB, uid, monthStr, parseInt(yearStr));
 
-  return c.json({ success: true, check_out_time: timeStr });
+  return c.json({ 
+    success: true, 
+    check_out_time: timeStr,
+    location_status: locationStatus,
+    checkout_verification_status: checkoutVerificationStatus,
+    event_title: eventTitle
+  });
 });
 
 app.post('/api/attendance/modify', authMiddleware, async (c) => {
@@ -953,13 +1303,23 @@ app.get('/api/admin/dashboard-summary', authMiddleware, async (c) => {
   const { results: teachers } = await c.env.DB.prepare(teachersQuery).bind(...teachersParams).all();
 
   // Fetch attendance for these teachers on the selected date
-  let attendanceQuery = "SELECT uid, status, check_in_time, modified_by_admin FROM attendance WHERE date = ?";
+  let attendanceQuery = "SELECT uid, status, check_in_time, checkout_verification_status, modified_by_admin FROM attendance WHERE date = ?";
   let attendanceParams: any[] = [queryDate];
   if (division !== 'all') {
     attendanceQuery += " AND division = ?";
     attendanceParams.push(division);
   }
   const { results: attendance } = await c.env.DB.prepare(attendanceQuery).bind(...attendanceParams).all();
+
+  // Fetch active special statuses for the queryDate
+  const { results: specialStatuses } = await c.env.DB.prepare(
+    "SELECT uid, status_type, score_effect FROM teacher_special_statuses WHERE date_start <= ? AND date_end >= ?"
+  ).bind(queryDate, queryDate).all();
+
+  // Fetch holiday configuration for queryDate
+  const { results: holidays } = await c.env.DB.prepare(
+    "SELECT * FROM school_calendar WHERE date = ?"
+  ).bind(queryDate).all();
 
   const { dateStr: todayStr, timeStr: timeNowStr } = getJakartaDateTime();
   const isPast = queryDate < todayStr;
@@ -972,33 +1332,102 @@ app.get('/api/admin/dashboard-summary', authMiddleware, async (c) => {
   let sakit = 0;
   let alpha = 0;
   let belum = 0;
+  
+  let piketLibur = 0;
+  let libur = 0;
+  let cutiDisetujui = 0;
+  let tugasSekolah = 0;
+  let pelatihan = 0;
+  let rapatGabungan = 0;
+  let perluVerifikasi = 0;
 
   teachers.forEach((t: any) => {
+    const teacherHoliday = holidays.find((h: any) => {
+      const appliesTo = h.applies_to.toLowerCase();
+      const div = (t.division || 'sd').toLowerCase();
+      return appliesTo === 'all' || appliesTo === div;
+    });
+    const isTodayHoliday = teacherHoliday && teacherHoliday.is_workday === 0;
+
+    const statusRecord = specialStatuses.find((s: any) => s.uid === t.uid);
     const record = attendance.find((r: any) => r.uid === t.uid);
+
     if (record) {
-      if (record.status === 'tepat_waktu') tepat++;
-      else if (record.status === 'terlambat') terlambat++;
-      else if (record.status === 'izin') izin++;
-      else if (record.status === 'sakit') sakit++;
-      else if (record.status === 'tidak_hadir') alpha++;
+      if (record.checkout_verification_status === 'pending') {
+        perluVerifikasi++;
+      }
+      
+      if (record.status === 'piket_libur') {
+        piketLibur++;
+      } else if (record.status === 'tepat_waktu') {
+        tepat++;
+      } else if (record.status === 'terlambat') {
+        terlambat++;
+      } else if (record.status === 'izin') {
+        izin++;
+      } else if (record.status === 'sakit') {
+        sakit++;
+      } else if (record.status === 'tidak_hadir') {
+        if (statusRecord) {
+          if (statusRecord.score_effect === 'no_penalty') {
+            if (statusRecord.status_type === 'cuti_disetujui') cutiDisetujui++;
+            else if (statusRecord.status_type === 'tugas_sekolah') tugasSekolah++;
+            else if (statusRecord.status_type === 'pelatihan') pelatihan++;
+            else if (statusRecord.status_type === 'rapat_gabungan') rapatGabungan++;
+          } else if (statusRecord.score_effect === 'small_penalty') {
+            if (statusRecord.status_type === 'izin') izin++;
+            else if (statusRecord.status_type === 'sakit') sakit++;
+          } else {
+            alpha++;
+          }
+        } else if (isTodayHoliday) {
+          libur++;
+        } else {
+          alpha++;
+        }
+      }
     } else {
-      if (isPast || (isToday && isAfterCutoff)) {
-        alpha++;
+      if (statusRecord && statusRecord.score_effect === 'no_penalty') {
+        if (statusRecord.status_type === 'cuti_disetujui') cutiDisetujui++;
+        else if (statusRecord.status_type === 'tugas_sekolah') tugasSekolah++;
+        else if (statusRecord.status_type === 'pelatihan') pelatihan++;
+        else if (statusRecord.status_type === 'rapat_gabungan') rapatGabungan++;
+      } else if (statusRecord && statusRecord.score_effect === 'small_penalty') {
+        if (statusRecord.status_type === 'izin') izin++;
+        else if (statusRecord.status_type === 'sakit') sakit++;
+      } else if (isTodayHoliday) {
+        libur++;
       } else {
-        belum++;
+        if (isPast || (isToday && isAfterCutoff)) {
+          alpha++;
+        } else {
+          belum++;
+        }
       }
     }
   });
 
+  const divisionHoliday = holidays.find((h: any) => h.is_workday === 0 && (h.applies_to === 'all' || (division !== 'all' && h.applies_to === division)));
+
   return c.json({
     total: teachers.length,
-    sudahMasuk: tepat + terlambat,
+    sudahMasuk: tepat + terlambat + piketLibur,
     tepat,
     terlambat,
     belum,
     izin,
     sakit,
-    alpha
+    alpha,
+    piketLibur,
+    libur,
+    cutiDisetujui,
+    tugasSekolah,
+    pelatihan,
+    rapatGabungan,
+    perluVerifikasi,
+    isHoliday: !!divisionHoliday,
+    holidayTitle: divisionHoliday ? divisionHoliday.title : null,
+    holidayAppliesTo: divisionHoliday ? divisionHoliday.applies_to : null
   });
 });
 
@@ -1191,6 +1620,16 @@ app.get('/api/admin/teacher-directory', authMiddleware, async (c) => {
     sma: allTeachers.filter((t: any) => t.division === 'sma').length
   };
 
+  // Fetch holidays for this date
+  const { results: holidays } = await c.env.DB.prepare(
+    "SELECT * FROM school_calendar WHERE date = ?"
+  ).bind(date).all();
+
+  // Fetch special statuses for this date
+  const { results: specialStatuses } = await c.env.DB.prepare(
+    "SELECT uid, status_type, title, score_effect FROM teacher_special_statuses WHERE date_start <= ? AND date_end >= ?"
+  ).bind(date, date).all();
+
   // Build filtered sql query
   let sql = `
     SELECT 
@@ -1201,6 +1640,11 @@ app.get('/api/admin/teacher-directory', authMiddleware, async (c) => {
       a.face_verified_in as att_face_verified_in, a.face_verified_out as att_face_verified_out,
       a.is_within_area as att_is_within_area, a.status as att_status, a.notes as att_notes,
       a.modified_by_admin as att_modified_by_admin, a.modified_at as att_modified_at,
+      a.is_holiday as att_is_holiday, a.holiday_title as att_holiday_title,
+      a.event_id as att_event_id, a.event_title as att_event_title,
+      a.special_status_id as att_special_status_id, a.location_status as att_location_status,
+      a.checkout_verification_status as att_checkout_verification_status, a.checkout_verification_notes as att_checkout_verification_notes,
+      a.approved_by_admin as att_approved_by_admin,
       ts.id as ts_id, ts.score as ts_score, ts.predicate as ts_predicate, ts.total_tepat_waktu as ts_total_tepat_waktu,
       ts.total_terlambat as ts_total_terlambat, ts.total_tidak_hadir as ts_total_tidak_hadir,
       ts.total_izin as ts_total_izin, ts.total_sakit as ts_total_sakit
@@ -1234,6 +1678,15 @@ app.get('/api/admin/teacher-directory', authMiddleware, async (c) => {
     let attendance = null;
     let computedStatus = 'belum_absen';
 
+    const teacherHoliday = holidays.find((h: any) => {
+      const appliesTo = h.applies_to.toLowerCase();
+      const div = (row.division || 'sd').toLowerCase();
+      return appliesTo === 'all' || appliesTo === div;
+    });
+    const isTodayHoliday = teacherHoliday && teacherHoliday.is_workday === 0;
+
+    const statusRecord = specialStatuses.find((s: any) => s.uid === row.uid);
+
     if (row.att_id) {
       attendance = {
         id: row.att_id,
@@ -1255,12 +1708,30 @@ app.get('/api/admin/teacher-directory', authMiddleware, async (c) => {
         modified_by_admin: row.att_modified_by_admin === 1,
         modified_at: row.att_modified_at,
         created_at: row.att_date + "T00:00:00Z",
-        updated_at: row.att_date + "T00:00:00Z"
+        updated_at: row.att_date + "T00:00:00Z",
+        is_holiday: row.att_is_holiday === 1,
+        holiday_title: row.att_holiday_title,
+        event_id: row.att_event_id,
+        event_title: row.att_event_title,
+        special_status_id: row.att_special_status_id,
+        location_status: row.att_location_status,
+        checkout_verification_status: row.att_checkout_verification_status,
+        checkout_verification_notes: row.att_checkout_verification_notes,
+        approved_by_admin: row.att_approved_by_admin === 1
       };
-      computedStatus = row.att_status;
+      
+      if (row.att_checkout_verification_status === 'pending') {
+        computedStatus = 'needs_verification';
+      } else {
+        computedStatus = row.att_status;
+      }
     } else {
       if (row.is_active === 0) {
         computedStatus = 'nonaktif';
+      } else if (statusRecord) {
+        computedStatus = statusRecord.status_type;
+      } else if (isTodayHoliday) {
+        computedStatus = 'libur';
       } else if (isPast || (isToday && isAfterCutoff)) {
         computedStatus = 'tidak_hadir';
       } else {
@@ -1374,6 +1845,591 @@ app.get('/api/admin/teacher-score-history/:uid', authMiddleware, async (c) => {
   ).bind(uid).all();
 
   return c.json(results || []);
+});
+
+// Calendar Endpoints
+app.get('/api/admin/calendar', authMiddleware, async (c) => {
+  const month = c.req.query('month'); // MM
+  const yearStr = c.req.query('year'); // YYYY
+  
+  let query = 'SELECT * FROM school_calendar';
+  let bindings: any[] = [];
+  
+  if (month && yearStr) {
+    query += ' WHERE date LIKE ?';
+    bindings.push(`${yearStr}-${month}%`);
+  }
+  query += ' ORDER BY date ASC';
+  
+  const { results } = await c.env.DB.prepare(query).bind(...bindings).all();
+  return c.json(results || []);
+});
+
+app.post('/api/admin/calendar', authMiddleware, async (c) => {
+  const jwt = c.get('jwtPayload');
+  if (jwt.role !== 'admin') {
+    return c.json({ error: 'Forbidden' }, 403);
+  }
+  
+  const { date, title, type, applies_to, is_workday, notes } = await c.req.json();
+  if (!date || !title || !type || !applies_to || is_workday === undefined) {
+    return c.json({ error: 'Parameter wajib diisi: date, title, type, applies_to, is_workday' }, 400);
+  }
+  
+  // Validate date format YYYY-MM-DD
+  const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+  if (!dateRegex.test(date)) {
+    return c.json({ error: 'Format tanggal harus YYYY-MM-DD' }, 400);
+  }
+  
+  const id = `calendar_${Date.now()}`;
+  const now = new Date().toISOString();
+  
+  await c.env.DB.prepare(
+    `INSERT INTO school_calendar (id, date, title, type, applies_to, is_workday, notes, created_by, created_at, updated_at) 
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(id, date, title, type, applies_to, is_workday, notes || null, jwt.uid, now, now).run();
+  
+  // Recompute scores for all teachers affected by this holiday
+  const [yearStr, monthStr] = date.split('-');
+  const year = parseInt(yearStr);
+  
+  let teacherQuery = "SELECT uid FROM users WHERE role = 'guru' AND is_deleted = 0";
+  let teacherBindings: any[] = [];
+  if (applies_to !== 'all') {
+    teacherQuery += " AND division = ?";
+    teacherBindings.push(applies_to);
+  }
+  const { results: teachers } = await c.env.DB.prepare(teacherQuery).bind(...teacherBindings).all();
+  for (const t of teachers) {
+    await recomputeTeacherScoreAndSummary(c.env.DB, t.uid as string, monthStr, year);
+  }
+  
+  return c.json({ success: true, id });
+});
+
+app.put('/api/admin/calendar/:id', authMiddleware, async (c) => {
+  const jwt = c.get('jwtPayload');
+  if (jwt.role !== 'admin') {
+    return c.json({ error: 'Forbidden' }, 403);
+  }
+  
+  const id = c.req.param('id');
+  const { title, type, applies_to, is_workday, notes } = await c.req.json();
+  
+  const existing = await c.env.DB.prepare('SELECT * FROM school_calendar WHERE id = ?').bind(id).first() as any;
+  if (!existing) {
+    return c.json({ error: 'Hari libur tidak ditemukan' }, 404);
+  }
+  
+  const now = new Date().toISOString();
+  await c.env.DB.prepare(
+    `UPDATE school_calendar SET title = ?, type = ?, applies_to = ?, is_workday = ?, notes = ?, updated_at = ? WHERE id = ?`
+  ).bind(title, type, applies_to, is_workday, notes || null, now, id).run();
+  
+  // Recompute scores
+  const [yearStr, monthStr] = existing.date.split('-');
+  const year = parseInt(yearStr);
+  
+  let teacherQuery = "SELECT uid FROM users WHERE role = 'guru' AND is_deleted = 0";
+  let teacherBindings: any[] = [];
+  if (applies_to !== 'all' || existing.applies_to !== 'all') {
+    if (applies_to === existing.applies_to) {
+      teacherQuery += " AND division = ?";
+      teacherBindings.push(applies_to);
+    }
+  }
+  const { results: teachers } = await c.env.DB.prepare(teacherQuery).bind(...teacherBindings).all();
+  for (const t of teachers) {
+    await recomputeTeacherScoreAndSummary(c.env.DB, t.uid as string, monthStr, year);
+  }
+  
+  return c.json({ success: true });
+});
+
+app.delete('/api/admin/calendar/:id', authMiddleware, async (c) => {
+  const jwt = c.get('jwtPayload');
+  if (jwt.role !== 'admin') {
+    return c.json({ error: 'Forbidden' }, 403);
+  }
+  
+  const id = c.req.param('id');
+  const existing = await c.env.DB.prepare('SELECT * FROM school_calendar WHERE id = ?').bind(id).first() as any;
+  if (!existing) {
+    return c.json({ error: 'Hari libur tidak ditemukan' }, 404);
+  }
+  
+  await c.env.DB.prepare('DELETE FROM school_calendar WHERE id = ?').bind(id).run();
+  
+  // Recompute scores
+  const [yearStr, monthStr] = existing.date.split('-');
+  const year = parseInt(yearStr);
+  
+  let teacherQuery = "SELECT uid FROM users WHERE role = 'guru' AND is_deleted = 0";
+  let teacherBindings: any[] = [];
+  if (existing.applies_to !== 'all') {
+    teacherQuery += " AND division = ?";
+    teacherBindings.push(existing.applies_to);
+  }
+  const { results: teachers } = await c.env.DB.prepare(teacherQuery).bind(...teacherBindings).all();
+  for (const t of teachers) {
+    await recomputeTeacherScoreAndSummary(c.env.DB, t.uid as string, monthStr, year);
+  }
+  
+  return c.json({ success: true });
+});
+
+app.get('/api/admin/calendar/check-date', authMiddleware, async (c) => {
+  const date = c.req.query('date');
+  const division = c.req.query('division') || 'all';
+  if (!date) {
+    return c.json({ error: 'Parameter date wajib diisi' }, 400);
+  }
+  
+  const holiday = await checkHolidayForDivision(c.env.DB, date, division);
+  return c.json({ is_holiday: !!holiday, holiday: holiday });
+});
+
+// Official Events Endpoints
+app.get('/api/admin/events', authMiddleware, async (c) => {
+  const month = c.req.query('month');
+  const yearStr = c.req.query('year');
+  const division = c.req.query('division');
+  const eventType = c.req.query('event_type');
+  
+  let query = 'SELECT * FROM official_events';
+  let conditions: string[] = [];
+  let bindings: any[] = [];
+  
+  if (month && yearStr) {
+    const prefix = `${yearStr}-${month}`;
+    conditions.push(`(date_start LIKE ? OR date_end LIKE ? OR (date_start <= ? AND date_end >= ?))`);
+    bindings.push(`${prefix}%`, `${prefix}%`, `${prefix}-31`, `${prefix}-01`);
+  }
+  
+  if (eventType) {
+    conditions.push('event_type = ?');
+    bindings.push(eventType);
+  }
+  
+  if (conditions.length > 0) {
+    query += ' WHERE ' + conditions.join(' AND ');
+  }
+  
+  query += ' ORDER BY date_start ASC';
+  
+  const { results } = await c.env.DB.prepare(query).bind(...bindings).all();
+  
+  let filtered = results || [];
+  if (division && division !== 'all') {
+    filtered = filtered.filter((event: any) => {
+      if (event.applies_to === 'all') return true;
+      if (event.applies_to === 'division') {
+        try {
+          const divList = JSON.parse(event.allowed_divisions || '[]');
+          return divList.includes(division);
+        } catch (e) {
+          return false;
+        }
+      }
+      return false;
+    });
+  }
+  
+  return c.json(filtered);
+});
+
+app.post('/api/admin/events', authMiddleware, async (c) => {
+  const jwt = c.get('jwtPayload');
+  if (jwt.role !== 'admin') {
+    return c.json({ error: 'Forbidden' }, 403);
+  }
+  
+  const body = await c.req.json();
+  const {
+    title,
+    event_type,
+    date_start,
+    date_end,
+    applies_to,
+    allowed_divisions,
+    allowed_teacher_uids,
+    location_name,
+    latitude,
+    longitude,
+    radius_meters,
+    allow_check_in,
+    allow_check_out,
+    affects_score,
+    notes
+  } = body;
+  
+  if (!title || !event_type || !date_start || !date_end || !applies_to) {
+    return c.json({ error: 'Parameter wajib diisi: title, event_type, date_start, date_end, applies_to' }, 400);
+  }
+  
+  const id = `event_${Date.now()}`;
+  const now = new Date().toISOString();
+  
+  await c.env.DB.prepare(
+    `INSERT INTO official_events 
+     (id, title, event_type, date_start, date_end, applies_to, allowed_divisions, allowed_teacher_uids, location_name, latitude, longitude, radius_meters, allow_check_in, allow_check_out, affects_score, notes, created_by, created_at, updated_at) 
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(
+    id,
+    title,
+    event_type,
+    date_start,
+    date_end,
+    applies_to,
+    allowed_divisions ? JSON.stringify(allowed_divisions) : null,
+    allowed_teacher_uids ? JSON.stringify(allowed_teacher_uids) : null,
+    location_name || null,
+    latitude !== undefined ? parseFloat(latitude) : null,
+    longitude !== undefined ? parseFloat(longitude) : null,
+    radius_meters !== undefined ? parseInt(radius_meters) : null,
+    allow_check_in ? 1 : 0,
+    allow_check_out ? 1 : 0,
+    affects_score ? 1 : 0,
+    notes || null,
+    jwt.uid,
+    now,
+    now
+  ).run();
+  
+  const startMonth = date_start.split('-')[1];
+  const startYear = parseInt(date_start.split('-')[0]);
+  
+  let teacherQuery = "SELECT uid FROM users WHERE role = 'guru' AND is_deleted = 0";
+  const { results: teachers } = await c.env.DB.prepare(teacherQuery).all();
+  for (const t of teachers) {
+    await recomputeTeacherScoreAndSummary(c.env.DB, t.uid as string, startMonth, startYear);
+  }
+  
+  return c.json({ success: true, id });
+});
+
+app.put('/api/admin/events/:id', authMiddleware, async (c) => {
+  const jwt = c.get('jwtPayload');
+  if (jwt.role !== 'admin') {
+    return c.json({ error: 'Forbidden' }, 403);
+  }
+  
+  const id = c.req.param('id');
+  const body = await c.req.json();
+  const {
+    title,
+    event_type,
+    date_start,
+    date_end,
+    applies_to,
+    allowed_divisions,
+    allowed_teacher_uids,
+    location_name,
+    latitude,
+    longitude,
+    radius_meters,
+    allow_check_in,
+    allow_check_out,
+    affects_score,
+    notes
+  } = body;
+  
+  const existing = await c.env.DB.prepare('SELECT * FROM official_events WHERE id = ?').bind(id).first() as any;
+  if (!existing) {
+    return c.json({ error: 'Kegiatan tidak ditemukan' }, 404);
+  }
+  
+  const now = new Date().toISOString();
+  await c.env.DB.prepare(
+    `UPDATE official_events SET 
+      title = ?, 
+      event_type = ?, 
+      date_start = ?, 
+      date_end = ?, 
+      applies_to = ?, 
+      allowed_divisions = ?, 
+      allowed_teacher_uids = ?, 
+      location_name = ?, 
+      latitude = ?, 
+      longitude = ?, 
+      radius_meters = ?, 
+      allow_check_in = ?, 
+      allow_check_out = ?, 
+      affects_score = ?, 
+      notes = ?, 
+      updated_at = ? 
+     WHERE id = ?`
+  ).bind(
+    title,
+    event_type,
+    date_start,
+    date_end,
+    applies_to,
+    allowed_divisions ? JSON.stringify(allowed_divisions) : null,
+    allowed_teacher_uids ? JSON.stringify(allowed_teacher_uids) : null,
+    location_name || null,
+    latitude !== undefined ? parseFloat(latitude) : null,
+    longitude !== undefined ? parseFloat(longitude) : null,
+    radius_meters !== undefined ? parseInt(radius_meters) : null,
+    allow_check_in ? 1 : 0,
+    allow_check_out ? 1 : 0,
+    affects_score ? 1 : 0,
+    notes || null,
+    now,
+    id
+  ).run();
+  
+  const startMonth = date_start.split('-')[1];
+  const startYear = parseInt(date_start.split('-')[0]);
+  const { results: teachers } = await c.env.DB.prepare("SELECT uid FROM users WHERE role = 'guru' AND is_deleted = 0").all();
+  for (const t of teachers) {
+    await recomputeTeacherScoreAndSummary(c.env.DB, t.uid as string, startMonth, startYear);
+  }
+  
+  return c.json({ success: true });
+});
+
+app.delete('/api/admin/events/:id', authMiddleware, async (c) => {
+  const jwt = c.get('jwtPayload');
+  if (jwt.role !== 'admin') {
+    return c.json({ error: 'Forbidden' }, 403);
+  }
+  
+  const id = c.req.param('id');
+  const existing = await c.env.DB.prepare('SELECT * FROM official_events WHERE id = ?').bind(id).first() as any;
+  if (!existing) {
+    return c.json({ error: 'Kegiatan tidak ditemukan' }, 404);
+  }
+  
+  await c.env.DB.prepare('DELETE FROM official_events WHERE id = ?').bind(id).run();
+  
+  const startMonth = existing.date_start.split('-')[1];
+  const startYear = parseInt(existing.date_start.split('-')[0]);
+  const {results: teachers} = await c.env.DB.prepare("SELECT uid FROM users WHERE role = 'guru' AND is_deleted = 0").all();
+  for (const t of teachers) {
+    await recomputeTeacherScoreAndSummary(c.env.DB, t.uid as string, startMonth, startYear);
+  }
+  
+  return c.json({ success: true });
+});
+
+app.get('/api/admin/events/active', authMiddleware, async (c) => {
+  const date = c.req.query('date') || getJakartaDateTime().dateStr;
+  const uid = c.req.query('uid');
+  if (!uid) {
+    return c.json({ error: 'Parameter uid wajib diisi' }, 400);
+  }
+  
+  const teacher = await c.env.DB.prepare('SELECT division FROM users WHERE uid = ? AND is_deleted = 0').bind(uid).first() as any;
+  if (!teacher) {
+    return c.json({ error: 'Guru tidak ditemukan' }, 404);
+  }
+  
+  const activeEvents = await getActiveEventsForTeacher(c.env.DB, uid, teacher.division || 'sd', date);
+  return c.json(activeEvents);
+});
+
+// Special Statuses Endpoints
+app.get('/api/admin/teacher-special-statuses', authMiddleware, async (c) => {
+  const uid = c.req.query('uid');
+  const month = c.req.query('month');
+  const yearStr = c.req.query('year');
+  
+  let query = 'SELECT * FROM teacher_special_statuses';
+  let conditions: string[] = [];
+  let bindings: any[] = [];
+  
+  if (uid) {
+    conditions.push('uid = ?');
+    bindings.push(uid);
+  }
+  
+  if (month && yearStr) {
+    const prefix = `${yearStr}-${month}`;
+    conditions.push(`(date_start LIKE ? OR date_end LIKE ? OR (date_start <= ? AND date_end >= ?))`);
+    bindings.push(`${prefix}%`, `${prefix}%`, `${prefix}-31`, `${prefix}-01`);
+  }
+  
+  if (conditions.length > 0) {
+    query += ' WHERE ' + conditions.join(' AND ');
+  }
+  
+  query += ' ORDER BY date_start DESC';
+  
+  const { results } = await c.env.DB.prepare(query).bind(...bindings).all();
+  return c.json(results || []);
+});
+
+app.post('/api/admin/teacher-special-statuses', authMiddleware, async (c) => {
+  const jwt = c.get('jwtPayload');
+  if (jwt.role !== 'admin') {
+    return c.json({ error: 'Forbidden' }, 403);
+  }
+  
+  const { uid, date_start, date_end, status_type, title, score_effect, notes } = await c.req.json();
+  if (!uid || !date_start || !date_end || !status_type || !title || !score_effect) {
+    return c.json({ error: 'Parameter wajib diisi: uid, date_start, date_end, status_type, title, score_effect' }, 400);
+  }
+  
+  const id = `status_${Date.now()}`;
+  const now = new Date().toISOString();
+  
+  await c.env.DB.prepare(
+    `INSERT INTO teacher_special_statuses 
+     (id, uid, date_start, date_end, status_type, title, score_effect, notes, approved_by, approved_at, created_at, updated_at) 
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(
+    id,
+    uid,
+    date_start,
+    date_end,
+    status_type,
+    title,
+    score_effect,
+    notes || null,
+    jwt.uid,
+    now,
+    now,
+    now
+  ).run();
+  
+  const startMonth = date_start.split('-')[1];
+  const startYear = parseInt(date_start.split('-')[0]);
+  await recomputeTeacherScoreAndSummary(c.env.DB, uid, startMonth, startYear);
+  
+  return c.json({ success: true, id });
+});
+
+app.put('/api/admin/teacher-special-statuses/:id', authMiddleware, async (c) => {
+  const jwt = c.get('jwtPayload');
+  if (jwt.role !== 'admin') {
+    return c.json({ error: 'Forbidden' }, 403);
+  }
+  
+  const id = c.req.param('id');
+  const { date_start, date_end, status_type, title, score_effect, notes } = await c.req.json();
+  
+  const existing = await c.env.DB.prepare('SELECT * FROM teacher_special_statuses WHERE id = ?').bind(id).first() as any;
+  if (!existing) {
+    return c.json({ error: 'Status khusus tidak ditemukan' }, 404);
+  }
+  
+  const now = new Date().toISOString();
+  await c.env.DB.prepare(
+    `UPDATE teacher_special_statuses SET 
+      date_start = ?, 
+      date_end = ?, 
+      status_type = ?, 
+      title = ?, 
+      score_effect = ?, 
+      notes = ?, 
+      updated_at = ? 
+     WHERE id = ?`
+  ).bind(
+    date_start,
+    date_end,
+    status_type,
+    title,
+    score_effect,
+    notes || null,
+    now,
+    id
+  ).run();
+  
+  const oldStartMonth = existing.date_start.split('-')[1];
+  const oldStartYear = parseInt(existing.date_start.split('-')[0]);
+  await recomputeTeacherScoreAndSummary(c.env.DB, existing.uid, oldStartMonth, oldStartYear);
+  
+  const newStartMonth = date_start.split('-')[1];
+  const newStartYear = parseInt(date_start.split('-')[0]);
+  if (newStartMonth !== oldStartMonth || newStartYear !== oldStartYear) {
+    await recomputeTeacherScoreAndSummary(c.env.DB, existing.uid, newStartMonth, newStartYear);
+  }
+  
+  return c.json({ success: true });
+});
+
+app.delete('/api/admin/teacher-special-statuses/:id', authMiddleware, async (c) => {
+  const jwt = c.get('jwtPayload');
+  if (jwt.role !== 'admin') {
+    return c.json({ error: 'Forbidden' }, 403);
+  }
+  
+  const id = c.req.param('id');
+  const existing = await c.env.DB.prepare('SELECT * FROM teacher_special_statuses WHERE id = ?').bind(id).first() as any;
+  if (!existing) {
+    return c.json({ error: 'Status khusus tidak ditemukan' }, 404);
+  }
+  
+  await c.env.DB.prepare('DELETE FROM teacher_special_statuses WHERE id = ?').bind(id).run();
+  
+  const startMonth = existing.date_start.split('-')[1];
+  const startYear = parseInt(existing.date_start.split('-')[0]);
+  await recomputeTeacherScoreAndSummary(c.env.DB, existing.uid, startMonth, startYear);
+  
+  return c.json({ success: true });
+});
+
+// Check-out Verification Endpoints
+app.get('/api/admin/checkout-verifications', authMiddleware, async (c) => {
+  const jwt = c.get('jwtPayload');
+  if (jwt.role !== 'admin') {
+    return c.json({ error: 'Forbidden' }, 403);
+  }
+  
+  const status = c.req.query('status') || 'pending';
+  
+  const { results } = await c.env.DB.prepare(
+    `SELECT a.*, u.full_name, u.division as user_division, u.division_label as user_division_label 
+     FROM attendance a
+     JOIN users u ON a.uid = u.uid
+     WHERE a.checkout_verification_status = ?
+     ORDER BY a.date DESC, a.check_out_time DESC`
+  ).bind(status).all();
+  
+  return c.json(results || []);
+});
+
+app.put('/api/admin/checkout-verifications/:attendanceId', authMiddleware, async (c) => {
+  const jwt = c.get('jwtPayload');
+  if (jwt.role !== 'admin') {
+    return c.json({ error: 'Forbidden' }, 403);
+  }
+  
+  const attendanceId = c.req.param('attendanceId');
+  const { status, notes } = await c.req.json();
+  
+  if (!status || !['approved', 'rejected'].includes(status)) {
+    return c.json({ error: 'Status verifikasi harus approved atau rejected' }, 400);
+  }
+  
+  const existing = await c.env.DB.prepare('SELECT * FROM attendance WHERE id = ?').bind(attendanceId).first() as any;
+  if (!existing) {
+    return c.json({ error: 'Data absensi tidak ditemukan' }, 404);
+  }
+  
+  const now = new Date().toISOString();
+  await c.env.DB.prepare(
+    `UPDATE attendance SET 
+      checkout_verification_status = ?, 
+      checkout_verification_notes = ?, 
+      approved_by_admin = ?,
+      updated_at = ? 
+     WHERE id = ?`
+  ).bind(
+    status,
+    notes || null,
+    status === 'approved' ? 1 : 0,
+    now,
+    attendanceId
+  ).run();
+  
+  const [yearStr, monthStr] = existing.date.split('-');
+  const year = parseInt(yearStr);
+  await recomputeTeacherScoreAndSummary(c.env.DB, existing.uid, monthStr, year);
+  
+  return c.json({ success: true });
 });
 
 // File Upload (Base64 data URL fallback)

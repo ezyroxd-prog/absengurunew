@@ -110,6 +110,26 @@ export default function AdminDashboardPage() {
     message: string;
   } | null>(null);
 
+  /* ─ Holiday Modal states ─ */
+  const [showHolidayModal, setShowHolidayModal] = useState<boolean>(false);
+  const [holidayDate, setHolidayDate] = useState<string>(selectedDate);
+  const [holidayTitle, setHolidayTitle] = useState<string>("");
+  const [holidayType, setHolidayType] = useState<string>("school_holiday");
+  const [holidayAppliesTo, setHolidayAppliesTo] = useState<string>("all");
+  const [holidayIsWorkday, setHolidayIsWorkday] = useState<number>(0);
+  const [holidayNotes, setHolidayNotes] = useState<string>("");
+  const [savingHoliday, setSavingHoliday] = useState<boolean>(false);
+
+  /* ─ Verification states ─ */
+  const [pendingVerifications, setPendingVerifications] = useState<any[]>([]);
+  const [loadingVerifications, setLoadingVerifications] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (showHolidayModal) {
+      setHolidayDate(selectedDate);
+    }
+  }, [showHolidayModal, selectedDate]);
+
   // ── Data loaders ────────────────────────────────────────────────────────────
 
   const loadStats = useCallback(async () => {
@@ -124,6 +144,18 @@ export default function AdminDashboardPage() {
       setLoadingStats(false);
     }
   }, [selectedDate]);
+
+  const loadVerifications = useCallback(async () => {
+    setLoadingVerifications(true);
+    try {
+      const data = await api.getCheckoutVerifications("pending");
+      setPendingVerifications(data || []);
+    } catch (e) {
+      console.error("Gagal memuat data verifikasi check-out:", e);
+    } finally {
+      setLoadingVerifications(false);
+    }
+  }, []);
 
   const loadDivisionPerformance = useCallback(async () => {
     setLoadingPerformance(true);
@@ -170,14 +202,16 @@ export default function AdminDashboardPage() {
       loadStats(),
       loadDivisionPerformance(),
       loadLeaderboard(),
-      loadDirectory()
+      loadDirectory(),
+      loadVerifications()
     ]);
-  }, [loadStats, loadDivisionPerformance, loadLeaderboard, loadDirectory]);
+  }, [loadStats, loadDivisionPerformance, loadLeaderboard, loadDirectory, loadVerifications]);
 
   useEffect(() => {
     loadStats();
     loadDivisionPerformance();
-  }, [loadStats, loadDivisionPerformance]);
+    loadVerifications();
+  }, [loadStats, loadDivisionPerformance, loadVerifications]);
 
   useEffect(() => {
     loadLeaderboard();
@@ -308,6 +342,53 @@ export default function AdminDashboardPage() {
       onConfirm: async () => { try { await logout(); } catch { /* ignore */ } },
     });
 
+  const handleVerifyCheckout = async (attendanceId: string, status: "approved" | "rejected", notes?: string) => {
+    try {
+      await api.verifyCheckoutLocation(attendanceId, status, notes);
+      await refreshAll();
+    } catch (err: any) {
+      alert("Gagal melakukan verifikasi: " + (err?.message || err));
+    }
+  };
+
+  const handleVerifyCheckoutPrompt = (attendanceId: string) => {
+    const notes = prompt("Masukkan alasan penolakan check-out:");
+    if (notes === null) return;
+    if (!notes.trim()) {
+      alert("Alasan penolakan wajib diisi.");
+      return;
+    }
+    handleVerifyCheckout(attendanceId, "rejected", notes);
+  };
+
+  const handleSaveHoliday = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!holidayDate || !holidayTitle) {
+      alert("Tanggal dan Judul Libur wajib diisi");
+      return;
+    }
+    setSavingHoliday(true);
+    try {
+      await api.createCalendar({
+        date: holidayDate,
+        title: holidayTitle,
+        type: holidayType,
+        applies_to: holidayAppliesTo,
+        is_workday: holidayIsWorkday,
+        notes: holidayNotes
+      });
+      alert("Hari libur berhasil disimpan.");
+      setShowHolidayModal(false);
+      setHolidayTitle("");
+      setHolidayNotes("");
+      await refreshAll();
+    } catch (err: any) {
+      alert("Gagal menyimpan hari libur: " + (err?.message || err));
+    } finally {
+      setSavingHoliday(false);
+    }
+  };
+
   // ── Render ───────────────────────────────────────────────────────────────────
 
   return (
@@ -339,6 +420,10 @@ export default function AdminDashboardPage() {
               className="text-white/80 hover:text-white hover:bg-white/5 px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all">
               <Users className="w-3.5 h-3.5 text-white/60" /> Kelola Guru
             </button>
+            <button onClick={() => router.push("/admin/kegiatan-resmi")}
+              className="text-white/80 hover:text-white hover:bg-white/5 px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all">
+              <ClipboardList className="w-3.5 h-3.5 text-white/60" /> Kegiatan Resmi
+            </button>
           </div>
           <button onClick={askLogout}
             className="p-2 hover:bg-white/10 text-white/80 hover:text-white rounded-full transition-colors cursor-pointer"
@@ -364,6 +449,13 @@ export default function AdminDashboardPage() {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <button
+              onClick={() => setShowHolidayModal(true)}
+              className="flex items-center gap-1.5 py-2.5 px-4 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl shadow-sm cursor-pointer border border-slate-100 transition-all active:scale-95"
+            >
+              <Calendar className="w-3.5 h-3.5 text-gold-accent" />
+              <span>Atur Hari Libur</span>
+            </button>
             <div className="flex items-center gap-2 bg-white rounded-xl px-3.5 py-2 shadow-sm border border-slate-100 hover:border-slate-200 transition-all">
               <Calendar className="w-4 h-4 text-gold-accent flex-shrink-0" />
               <input type="date" value={selectedDate}
@@ -382,8 +474,99 @@ export default function AdminDashboardPage() {
           </div>
         </div>
 
+        {/* Holiday Banner */}
+        {stats.isHoliday && (
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-start gap-3 shadow-sm font-sans animate-fade-in">
+            <Calendar className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
+            <div>
+              <h4 className="text-xs font-bold text-amber-800">
+                Hari Libur: {stats.holidayTitle || "Libur Sekolah"}
+              </h4>
+              <p className="text-[11px] text-amber-700 mt-0.5 font-medium">
+                {stats.holidayAppliesTo === 'all' 
+                  ? "Hari ini ditandai sebagai hari libur. Status guru tidak akan dihitung sebagai Alpha dan tidak memengaruhi skor."
+                  : `Hari ini libur untuk divisi ${stats.holidayAppliesTo?.toUpperCase()}. Status guru di divisi tersebut tidak akan dihitung sebagai Alpha.`}
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* 1. Live Attendance Summary Today */}
         <LiveAttendanceSummary stats={stats} lastRefresh={lastRefresh} onRefresh={refreshAll} isLoading={loadingStats} />
+
+        {/* Pending Check-Out Verification Section */}
+        {pendingVerifications.length > 0 && (
+          <div className="bg-white rounded-3xl p-6 border border-slate-100 shadow-sm space-y-4 font-sans">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-extrabold text-primary-navy tracking-tight flex items-center gap-2">
+                <Shield className="w-5 h-5 text-red-danger animate-pulse" /> Perlu Verifikasi Admin ({pendingVerifications.length})
+              </h3>
+              <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">
+                Absensi di luar area koordinat yang diizinkan
+              </p>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs font-sans">
+                <thead>
+                  <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase tracking-wider text-[9px]">
+                    <th className="py-3 px-4">Nama Guru</th>
+                    <th className="py-3 px-4">Divisi</th>
+                    <th className="py-3 px-4">Tanggal</th>
+                    <th className="py-3 px-4">Waktu Check-Out</th>
+                    <th className="py-3 px-4">Detail Lokasi</th>
+                    <th className="py-3 px-4">Catatan Guru</th>
+                    <th className="py-3 px-4 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-150/40">
+                  {pendingVerifications.map((item: any) => (
+                    <tr key={item.id} className="hover:bg-slate-50/50 transition-colors">
+                      <td className="py-3.5 px-4 font-bold text-slate-800">{item.full_name}</td>
+                      <td className="py-3.5 px-4 uppercase font-extrabold text-slate-500">{item.user_division_label}</td>
+                      <td className="py-3.5 px-4 font-medium text-slate-600">
+                        {(() => {
+                          try {
+                            const d = new Date(item.date + "T12:00:00");
+                            return d.toLocaleDateString("id-ID", { weekday: "short", day: "numeric", month: "short" });
+                          } catch {
+                            return item.date;
+                          }
+                        })()}
+                      </td>
+                      <td className="py-3.5 px-4 font-semibold text-slate-800">{item.check_out_time} WIB</td>
+                      <td className="py-3.5 px-4 text-slate-500 max-w-[200px] truncate">
+                        <span className="bg-rose-50 text-rose-700 px-2 py-0.5 rounded-lg text-[9px] font-bold uppercase border border-rose-100 mr-2">
+                          Luar Area
+                        </span>
+                        {item.lat_out?.toFixed(6)}, {item.lng_out?.toFixed(6)}
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-500 italic max-w-[150px] truncate" title={item.notes || "-"}>
+                        {item.notes || "-"}
+                      </td>
+                      <td className="py-3.5 px-4 text-right">
+                        <div className="flex gap-2 justify-end">
+                          <button
+                            onClick={() => handleVerifyCheckout(item.id, 'approved')}
+                            className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-3 py-1.5 rounded-xl text-[10px] font-bold transition-all cursor-pointer hover:scale-[1.02] active:scale-[0.98]"
+                          >
+                            Setujui
+                          </button>
+                          <button
+                            onClick={() => handleVerifyCheckoutPrompt(item.id)}
+                            className="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-3 py-1.5 rounded-xl text-[10px] font-bold transition-all cursor-pointer hover:scale-[1.02] active:scale-[0.98]"
+                          >
+                            Tolak
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
 
         {/* 2. Leaderboard Skor Kinerja Guru */}
         <PerformanceLeaderboard
@@ -579,6 +762,94 @@ export default function AdminDashboardPage() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ════════════ HOLIDAY CALENDAR MODAL ════════════ */}
+      {showHolidayModal && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-4 z-50 animate-[fadeIn_0.2s_ease-out]">
+          <form onSubmit={handleSaveHoliday} className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl p-6 shadow-level2 border-t-4 border-gold-accent animate-[scaleIn_0.2s_ease-out]">
+            <div className="flex items-center justify-between border-b border-slate-100/80 pb-3.5 mb-4">
+              <h3 className="text-base font-extrabold text-primary-navy">Atur Hari Libur</h3>
+              <button type="button" onClick={() => setShowHolidayModal(false)}
+                className="text-slate-400 hover:text-slate-600 text-xl font-bold cursor-pointer leading-none">✕</button>
+            </div>
+
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Tanggal Libur</label>
+                <input type="date" value={holidayDate}
+                  onChange={e => setHolidayDate(e.target.value)}
+                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-navy/20 font-sans text-xs font-bold text-slate-800"
+                  required />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Judul / Keterangan Libur</label>
+                <input type="text" value={holidayTitle} placeholder="e.g. Libur Idul Fitri, Rapat Kerja Divisi"
+                  onChange={e => setHolidayTitle(e.target.value)}
+                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-navy/20 text-xs font-bold text-slate-800"
+                  required />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Jenis Hari</label>
+                  <select value={holidayType}
+                    onChange={e => setHolidayType(e.target.value)}
+                    className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-navy/20 text-xs font-extrabold text-slate-800 cursor-pointer">
+                    <option value="school_holiday">Libur Sekolah</option>
+                    <option value="national_holiday">Libur Nasional</option>
+                    <option value="semester_break">Libur Semester</option>
+                    <option value="collective_leave">Cuti Bersama</option>
+                    <option value="special_event">Kegiatan Khusus</option>
+                    <option value="workday_override">Hari Kerja Khusus</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Berlaku Untuk</label>
+                  <select value={holidayAppliesTo}
+                    onChange={e => setHolidayAppliesTo(e.target.value)}
+                    className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-navy/20 text-xs font-extrabold text-slate-800 cursor-pointer">
+                    <option value="all">Semua Divisi</option>
+                    <option value="tk">TK</option>
+                    <option value="sd">SD</option>
+                    <option value="smp">SMP</option>
+                    <option value="sma">SMA</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Status Hari</label>
+                <select value={holidayIsWorkday}
+                  onChange={e => setHolidayIsWorkday(parseInt(e.target.value))}
+                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-navy/20 text-xs font-extrabold text-slate-800 cursor-pointer">
+                  <option value={0}>Libur / Tidak Wajib Absen (Tidak Mengurangi Skor)</option>
+                  <option value={1}>Hari Kerja Khusus / Wajib Absen (Dihitung Ke Skor)</option>
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Catatan</label>
+                <textarea value={holidayNotes} rows={3} placeholder="Catatan tambahan (opsional)..."
+                  onChange={e => setHolidayNotes(e.target.value)}
+                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-navy/20 text-xs font-semibold font-sans text-slate-800" />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 pt-2">
+                <button type="button" onClick={() => setShowHolidayModal(false)} disabled={savingHoliday}
+                  className="py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-all cursor-pointer border border-slate-200 disabled:opacity-50">
+                  Batal
+                </button>
+                <button type="submit" disabled={savingHoliday}
+                  className="py-3 bg-primary-navy hover:bg-primary-navy/95 text-white text-xs font-bold rounded-xl shadow-md transition-all cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50">
+                  {savingHoliday ? <><Loader2 className="w-4 h-4 animate-spin" /> Menyimpan...</> : "Simpan Hari Libur"}
+                </button>
+              </div>
+            </div>
+          </form>
         </div>
       )}
 

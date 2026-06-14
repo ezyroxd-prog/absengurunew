@@ -86,6 +86,10 @@ export default function GuruHomePage() {
     onConfirm: () => void | Promise<void>;
   } | null>(null);
 
+  // Holiday states
+  const [isHoliday, setIsHoliday] = useState<boolean>(false);
+  const [holidayTitle, setHolidayTitle] = useState<string>("");
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -110,6 +114,11 @@ export default function GuruHomePage() {
       const records = await api.getDailyAttendance(today);
       const personal = records.find(r => r.uid === user.uid) || null;
       setTodayRecord(personal);
+
+      // Fetch calendar holiday info
+      const calRes = await api.checkCalendarDate(today, user.division || "sd");
+      setIsHoliday(calRes.is_holiday);
+      setHolidayTitle(calRes.holiday?.title || "");
     } catch (e) {
       console.error("Gagal memuat status absensi hari ini:", e);
     } finally {
@@ -249,17 +258,6 @@ export default function GuruHomePage() {
       );
       console.log("GEOFENCE RESULT:", geofenceResult);
 
-      if (!geofenceResult.isWithinArea) {
-        setFailedModal({
-          show: true,
-          title: "Verifikasi Gagal",
-          details: `Anda berada di luar area absensi divisi ${geofenceResult.divisionLabel}. Jarak Anda: ${Math.round(geofenceResult.distanceMeters)} meter dari ${geofenceResult.locationName}.`
-        });
-        setStatusType("error");
-        setStatusMessage(`Di luar area divisi ${geofenceResult.divisionLabel}`);
-        return;
-      }
-
       // 4. Save to Database
       const isCheckOut = todayRecord && todayRecord.check_in_time && !todayRecord.check_out_time;
       const attendancePayload = {
@@ -274,26 +272,44 @@ export default function GuruHomePage() {
       setStatusMessage("Menyimpan absensi...");
       let recordTime = "";
       let recordStatus = "";
+      let finalLocationLabel = "";
+
       if (isCheckOut) {
         const res = await api.checkOut(
           user.uid,
           coords.latitude,
           coords.longitude,
           true,
-          true
+          geofenceResult.isWithinArea
         );
         recordTime = res.check_out_time;
         recordStatus = "tepat_waktu";
+        
+        if (res.location_status === "valid_division_location" || res.location_status === "valid_alkarim_location") {
+          finalLocationLabel = "Dalam Area Sekolah/Divisi ✓";
+        } else if (res.location_status === "valid_event_location") {
+          finalLocationLabel = `Lokasi Kegiatan: ${res.event_title || 'Resmi'}`;
+        } else if (res.checkout_verification_status === "pending") {
+          finalLocationLabel = "Perlu Verifikasi Admin (Luar Area)";
+        } else {
+          finalLocationLabel = "Luar Area";
+        }
       } else {
         const checkInRes = await api.checkIn(
           user.uid,
           coords.latitude,
           coords.longitude,
           true,
-          true
+          geofenceResult.isWithinArea
         );
         recordTime = checkInRes.check_in_time;
         recordStatus = checkInRes.status;
+        
+        if (checkInRes.location_status === "valid_event_location") {
+          finalLocationLabel = `Lokasi Kegiatan: ${checkInRes.event_title || 'Resmi'}`;
+        } else {
+          finalLocationLabel = "Dalam Area Divisi ✓";
+        }
       }
 
       console.log("ATTENDANCE SAVED SUCCESSFULLY");
@@ -302,12 +318,24 @@ export default function GuruHomePage() {
       stopCamera();
       setStatusType("success");
       setStatusMessage("Absensi berhasil disimpan");
+
+      let successStatusLabel = "";
+      if (recordStatus === "piket_libur") {
+        successStatusLabel = "Piket Hari Libur";
+      } else if (recordStatus === "tepat_waktu") {
+        successStatusLabel = "Tepat Waktu";
+      } else if (recordStatus === "terlambat") {
+        successStatusLabel = "Terlambat";
+      } else {
+        successStatusLabel = "Hadir";
+      }
+
       setSuccessModal({
         show: true,
         type: isCheckOut ? "out" : "in",
         time: recordTime,
-        status: recordStatus === "tepat_waktu" ? "Tepat Waktu" : "Terlambat",
-        location: `Dalam Area ${geofenceResult.divisionLabel} (${Math.round(geofenceResult.distanceMeters)}m)`,
+        status: successStatusLabel,
+        location: finalLocationLabel,
         face: "Terverifikasi ✓"
       });
 
@@ -471,6 +499,21 @@ export default function GuruHomePage() {
       {/* Main Container */}
       <main className="w-full max-w-md px-5 mt-6 space-y-6 flex-1">
         
+        {/* Holiday Banner */}
+        {isHoliday && (
+          <div className="bg-amber-50 border border-amber-200 rounded-[24px] p-4 flex items-start gap-3 shadow-sm font-sans animate-[fadeIn_0.2s_ease-out] w-full">
+            <Calendar className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
+            <div className="text-left">
+              <h4 className="text-xs font-bold text-amber-800">
+                Hari Libur: {holidayTitle || "Libur Sekolah"}
+              </h4>
+              <p className="text-[11px] text-amber-700 mt-0.5 font-medium leading-relaxed">
+                Hari ini adalah hari libur. Absensi tidak wajib dan tidak memengaruhi skor.
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Assalamu'alaikum Greeting Card */}
         <div className="bg-white p-6 rounded-[32px] shadow-sm border border-primary-navy/5 relative overflow-hidden flex items-start justify-between" id="guru_home_greeting">
           <div className="z-10 flex-1">
@@ -656,7 +699,11 @@ export default function GuruHomePage() {
                 ) : (
                   <>
                     <Camera className="w-4 h-4" />
-                    <span>{hasCheckedIn ? "PINDAI WAJAH & CHECK OUT" : "PINDAI WAJAH & CHECK IN"}</span>
+                    <span>
+                      {isHoliday 
+                        ? (hasCheckedIn ? "PINDAI WAJAH & CHECK OUT PIKET" : "SCAN & CATAT PIKET") 
+                        : (hasCheckedIn ? "PINDAI WAJAH & CHECK OUT" : "PINDAI WAJAH & CHECK IN")}
+                    </span>
                   </>
                 )}
               </button>
