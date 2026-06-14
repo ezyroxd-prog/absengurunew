@@ -112,8 +112,18 @@ export default function LocationPickerMap({ value, onChange }: LocationPickerMap
       mapInstanceRef.current = null;
     }
 
-    // Create Map
-    const map = L.map(containerRef.current).setView([initialLat, initialLng], 15);
+    // Bounding box for Indonesia
+    const indonesiaBounds = L.latLngBounds(
+      L.latLng(-11.0, 94.5), // South-West
+      L.latLng(6.5, 141.0)   // North-East
+    );
+
+    // Create Map restricted to Indonesia bounds
+    const map = L.map(containerRef.current, {
+      maxBounds: indonesiaBounds,
+      maxBoundsViscosity: 0.8, // Bounce back if panned outside
+      minZoom: 5,              // Prevent zooming out to view the entire world
+    }).setView([initialLat, initialLng], 15);
     mapInstanceRef.current = map;
 
     // Add Tile Layer (OpenStreetMap)
@@ -207,7 +217,7 @@ export default function LocationPickerMap({ value, onChange }: LocationPickerMap
     setGpsError(null);
     try {
       const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(searchQuery)}&limit=5`
+        `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(searchQuery)}&limit=5&countrycodes=id`
       );
       const data = await res.json();
       setSearchResults(data);
