@@ -1,0 +1,6 @@
+{
+  "name": "AbsenGuru",
+  "description": "Sistem Absensi Guru untuk Sekolah Alam Al-Karim dengan teknologi Pengenal Wajah dan Validasi GPS.",
+  "requestFramePermissions": ["camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

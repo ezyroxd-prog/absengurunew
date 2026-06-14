@@ -1,0 +1,12 @@
+{
+  "name": "absenguru-worker",
+  "main": "src/index.ts",
+  "compatibility_date": "2024-03-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "absenguru-db",
+      "database_id": "2acce563-6266-4fc0-a15e-235600fd2c31"
+    }
+  ]
+}

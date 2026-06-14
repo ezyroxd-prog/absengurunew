@@ -1,0 +1,82 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile representing admin or guru",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "full_name": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "role": { "type": "string", "enum": ["admin", "guru"] },
+        "phone": { "type": "string" },
+        "is_active": { "type": "boolean" },
+        "face_descriptor": {
+          "type": "array",
+          "description": "128 numbers representing facial features"
+        },
+        "photo_url": { "type": "string", "format": "uri" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "full_name", "email", "role", "is_active"]
+    },
+    "Attendance": {
+      "title": "Attendance",
+      "description": "Attendance logs per teacher per day",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "uid": { "type": "string" },
+        "date": { "type": "string" },
+        "check_in_time": { "type": "string" },
+        "check_out_time": { "type": "string" },
+        "lat_in": { "type": "number" },
+        "lng_in": { "type": "number" },
+        "lat_out": { "type": "number" },
+        "lng_out": { "type": "number" },
+        "face_verified_in": { "type": "boolean" },
+        "face_verified_out": { "type": "boolean" },
+        "is_within_area": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["tepat_waktu", "terlambat", "tidak_hadir", "izin", "sakit"] },
+        "notes": { "type": "string" },
+        "modified_by_admin": { "type": "boolean" },
+        "modified_at": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["id", "uid", "date"]
+    },
+    "RekapBulanan": {
+      "title": "RekapBulanan",
+      "description": "Monthly attendance summary for teachers",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "month": { "type": "string" },
+        "year": { "type": "number" },
+        "total_hadir": { "type": "number" },
+        "total_terlambat": { "type": "number" },
+        "total_tidak_hadir": { "type": "number" },
+        "total_hari_kerja": { "type": "number" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["uid", "month", "year"]
+    }
+  },
+  "firestore": {
+    "users/{userId}": {
+      "schema": "User",
+      "description": "Stores user profiles keyed by their Firebase Auth UID"
+    },
+    "attendance/{attendanceId}": {
+      "schema": "Attendance",
+      "description": "Stores individual daily attendance records"
+    },
+    "rekap_bulanan/{rekapId}": {
+      "schema": "RekapBulanan",
+      "description": "Stores aggregated monthly attendance reports"
+    }
+  }
+}

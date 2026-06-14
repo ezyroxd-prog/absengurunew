@@ -1,0 +1,168 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==========================================
+    // SECURITY HELPERS
+    // ==========================================
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email == "syeinalifaa@gmail.com";
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin");
+    }
+
+    // ==========================================
+    // DATA BLUEPRINTS
+    // ==========================================
+
+    function isValidUser(data) {
+      return data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 &&
+             data.full_name is string && data.full_name.size() > 0 && data.full_name.size() <= 200 &&
+             data.email is string && data.email.size() > 0 && data.email.size() <= 150 &&
+             data.role is string && (data.role == "admin" || data.role == "guru") &&
+             data.is_active is bool &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+             (!('photo_url' in data) || (data.photo_url is string && data.photo_url.size() <= 2000)) &&
+             (!('created_at' in data) || (data.created_at is string)) &&
+             (!('updated_at' in data) || (data.updated_at is string)) &&
+             (!('face_descriptor' in data) || (data.face_descriptor is list && (data.face_descriptor.size() == 0 || (data.face_descriptor.size() == 128 && data.face_descriptor[0] is number))));
+    }
+
+    function isValidAttendance(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+             data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 &&
+             data.date is string && data.date.size() == 10 &&
+             (!('check_in_time' in data) || (data.check_in_time is string && data.check_in_time.size() <= 10)) &&
+             (!('check_out_time' in data) || (data.check_out_time is string && data.check_out_time.size() <= 10)) &&
+             (!('lat_in' in data) || (data.lat_in is number)) &&
+             (!('lng_in' in data) || (data.lng_in is number)) &&
+             (!('lat_out' in data) || (data.lat_out is number)) &&
+             (!('lng_out' in data) || (data.lng_out is number)) &&
+             (!('face_verified_in' in data) || (data.face_verified_in is bool)) &&
+             (!('face_verified_out' in data) || (data.face_verified_out is bool)) &&
+             (!('is_within_area' in data) || (data.is_within_area is bool)) &&
+             data.status is string && (data.status == "tepat_waktu" || data.status == "terlambat" || data.status == "tidak_hadir" || data.status == "izin" || data.status == "sakit") &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             (!('modified_by_admin' in data) || (data.modified_by_admin is bool)) &&
+             (!('modified_at' in data) || (data.modified_at is string)) &&
+             (!('created_at' in data) || (data.created_at is string)) &&
+             (!('updated_at' in data) || (data.updated_at is string));
+    }
+
+    function isValidRekap(data) {
+      return data.rekapId is string && data.rekapId.size() > 0 && data.rekapId.size() <= 128 &&
+             data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 &&
+             data.month is string && data.month.size() == 2 &&
+             data.year is number &&
+             data.total_hadir is number &&
+             data.total_terlambat is number &&
+             data.total_tidak_hadir is number &&
+             data.total_hari_kerja is number &&
+             (!('created_at' in data) || (data.created_at is string)) &&
+             (!('updated_at' in data) || (data.updated_at is string));
+    }
+
+    // ==========================================
+    // COLLECTION RULES
+    // ==========================================
+
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && (request.auth.uid == userId || isAdmin());
+      allow list: if isVerifiedUser() && isAdmin();
+
+      allow create: if isVerifiedUser() && isValidId(userId) && isValidUser(incoming()) && (
+        isAdmin() || (
+          request.auth.uid == userId &&
+          incoming().uid == request.auth.uid &&
+          incoming().role == "guru" &&
+          incoming().is_active == true
+        )
+      );
+
+      allow update: if isVerifiedUser() && isValidId(userId) && isValidUser(incoming()) && (
+        isAdmin() || (
+          request.auth.uid == userId &&
+          incoming().uid == existing().uid &&
+          incoming().role == existing().role &&
+          incoming().is_active == existing().is_active && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['photo_url', 'face_descriptor', 'updated_at']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'updated_at']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['full_name', 'updated_at'])
+          )
+        )
+      );
+
+      allow delete: if isVerifiedUser() && isAdmin();
+    }
+
+    match /attendance/{attendanceId} {
+      allow get: if isVerifiedUser() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.uid == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser() && isValidId(attendanceId) && isValidAttendance(incoming()) && (
+        isAdmin() || (
+          incoming().uid == request.auth.uid &&
+          (!('modified_by_admin' in incoming()) || incoming().modified_by_admin == false)
+        )
+      );
+
+      allow update: if isVerifiedUser() && isValidId(attendanceId) && isValidAttendance(incoming()) && (
+        isAdmin() || (
+          incoming().uid == request.auth.uid &&
+          incoming().uid == existing().uid &&
+          incoming().date == existing().date &&
+          (!('modified_by_admin' in incoming()) || incoming().modified_by_admin == false) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['check_out_time', 'lat_out', 'lng_out', 'face_verified_out', 'is_within_area', 'updated_at'])
+        )
+      );
+
+      allow delete: if isVerifiedUser() && isAdmin();
+    }
+
+    match /rekap_bulanan/{rekapId} {
+      allow get: if isVerifiedUser() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.uid == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser() && isValidId(rekapId) && isValidRekap(incoming()) && (
+        isAdmin() || incoming().uid == request.auth.uid
+      );
+
+      allow update: if isVerifiedUser() && isValidId(rekapId) && isValidRekap(incoming()) && (
+        isAdmin() || (
+          incoming().uid == request.auth.uid &&
+          incoming().uid == existing().uid
+        )
+      );
+
+      allow delete: if isVerifiedUser() && isAdmin();
+    }
+  }
+}
