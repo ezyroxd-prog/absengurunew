@@ -47,6 +47,8 @@ export default function StatusKhususPage() {
   const [statusScoreEffect, setStatusScoreEffect] = useState<string>("no_penalty");
   const [statusNotes, setStatusNotes] = useState<string>("");
   const [savingStatus, setSavingStatus] = useState<boolean>(false);
+  const [teacherSearchQuery, setTeacherSearchQuery] = useState<string>("");
+  const [isTeacherDropdownOpen, setIsTeacherDropdownOpen] = useState<boolean>(false);
 
   // Holiday Form States
   const [showHolidayModal, setShowHolidayModal] = useState<boolean>(false);
@@ -74,6 +76,7 @@ export default function StatusKhususPage() {
       setTeachers(list || []);
       if (list && list.length > 0 && !statusUid) {
         setStatusUid(list[0].uid);
+        setTeacherSearchQuery(`${list[0].full_name} (${list[0].division_label || list[0].division?.toUpperCase()})`);
       }
     } catch (err) {
       console.error("Gagal memuat daftar guru:", err);
@@ -198,6 +201,14 @@ export default function StatusKhususPage() {
     setStatusTitle(st.title);
     setStatusScoreEffect(st.score_effect);
     setStatusNotes(st.notes || "");
+    
+    const matched = teachers.find(t => t.uid === st.uid);
+    if (matched) {
+      setTeacherSearchQuery(`${matched.full_name} (${matched.division_label || matched.division?.toUpperCase()})`);
+    } else {
+      setTeacherSearchQuery(st.full_name || "");
+    }
+    
     setShowStatusModal(true);
   };
 
@@ -338,7 +349,13 @@ export default function StatusKhususPage() {
                   setStatusDateEnd("");
                   setStatusTitle("");
                   setStatusNotes("");
-                  if (teachers.length > 0) setStatusUid(teachers[0].uid);
+                  if (teachers.length > 0) {
+                    setStatusUid(teachers[0].uid);
+                    setTeacherSearchQuery(`${teachers[0].full_name} (${teachers[0].division_label || teachers[0].division?.toUpperCase()})`);
+                  } else {
+                    setStatusUid("");
+                    setTeacherSearchQuery("");
+                  }
                   setShowStatusModal(true);
                 }}
                 className="flex items-center gap-1.5 py-2.5 px-4 bg-primary-navy text-white text-xs font-bold rounded-xl shadow-md cursor-pointer hover:bg-primary-navy/90 hover:scale-[1.02] active:scale-[0.98] transition-all"
@@ -648,19 +665,72 @@ export default function StatusKhususPage() {
             </div>
 
             <form onSubmit={handleSubmitStatus} className="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
-              <div className="space-y-1.5">
+              <div className="space-y-1.5 relative">
                 <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Pilih Guru</label>
-                <select
-                  value={statusUid}
-                  onChange={e => setStatusUid(e.target.value)}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-navy/20 text-xs font-extrabold text-slate-800 cursor-pointer"
-                  disabled={!!editingStatusId}
-                  required
-                >
-                  {teachers.map(t => (
-                    <option key={t.uid} value={t.uid}>{t.full_name} ({t.division_label || t.division?.toUpperCase()})</option>
-                  ))}
-                </select>
+                {editingStatusId ? (
+                  <input
+                    type="text"
+                    value={teacherSearchQuery}
+                    className="w-full p-3 bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-500 cursor-not-allowed"
+                    disabled
+                  />
+                ) : (
+                  <div className="relative">
+                    <input
+                      type="text"
+                      placeholder="Cari nama guru..."
+                      value={teacherSearchQuery}
+                      onChange={e => {
+                        setTeacherSearchQuery(e.target.value);
+                        setIsTeacherDropdownOpen(true);
+                      }}
+                      onFocus={() => setIsTeacherDropdownOpen(true)}
+                      onBlur={() => {
+                        setTimeout(() => setIsTeacherDropdownOpen(false), 200);
+                      }}
+                      className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-navy/20 text-xs font-bold text-slate-800"
+                      required
+                    />
+                    {isTeacherDropdownOpen && (
+                      <div className="absolute left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-48 overflow-y-auto z-50 animate-[fadeIn_0.15s_ease-out]">
+                        {(() => {
+                          const query = teacherSearchQuery.toLowerCase().trim();
+                          const filtered = teachers.filter(t => 
+                            t.full_name.toLowerCase().includes(query) ||
+                            (t.division_label || "").toLowerCase().includes(query) ||
+                            (t.division || "").toLowerCase().includes(query)
+                          );
+
+                          if (filtered.length === 0) {
+                            return (
+                              <div className="p-3 text-xs text-slate-400 font-bold">
+                                Guru tidak ditemukan
+                              </div>
+                            );
+                          }
+
+                          return filtered.map(t => (
+                            <button
+                              type="button"
+                              key={t.uid}
+                              onClick={() => {
+                                setStatusUid(t.uid);
+                                setTeacherSearchQuery(`${t.full_name} (${t.division_label || t.division?.toUpperCase()})`);
+                                setIsTeacherDropdownOpen(false);
+                              }}
+                              className="w-full text-left p-3 hover:bg-slate-50 border-b border-slate-100/50 last:border-b-0 text-xs font-bold text-slate-700 cursor-pointer flex justify-between items-center"
+                            >
+                              <span>{t.full_name}</span>
+                              <span className="text-[9px] bg-slate-100 text-slate-500 px-2 py-0.5 rounded-md uppercase font-black tracking-wider">
+                                {t.division_label || t.division}
+                              </span>
+                            </button>
+                          ));
+                        })()}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-4">
