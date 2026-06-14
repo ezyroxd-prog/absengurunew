@@ -8,6 +8,8 @@ import { SchoolLogo } from "../../../components/SchoolLogo";
 import { getIndonesianMonthName, getIndonesianFullDate } from "../../../utils/dateUtils";
 import { exportToCSV, CSVExportRow } from "../../../utils/csvUtils";
 import { MonthlySummary, UserProfile } from "../../../types";
+import ReportExportActions from "../../../components/admin/reports/ReportExportActions";
+import ReportPreviewModal from "../../../components/admin/reports/ReportPreviewModal";
 import { 
   BarChart as ReBarChart, 
   Bar, 
@@ -72,6 +74,10 @@ export default function AdminRekapPage() {
     avgOnTimeRate: 0,
     totalWorkingDays: 20
   });
+
+  // Report Export states
+  const [showReportModal, setShowReportModal] = useState<boolean>(false);
+  const [reportFormat, setReportFormat] = useState<"pdf" | "excel" | "csv">("pdf");
 
   const loadRekapData = async () => {
     setLoading(true);
@@ -396,13 +402,12 @@ export default function AdminRekapPage() {
             />
           </div>
 
-          <button
-            onClick={handleExportMonthCSV}
-            className="py-2.5 px-4 bg-primary-navy hover:bg-opacity-95 text-white text-xs font-bold rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition-all cursor-pointer uppercase tracking-wider"
-          >
-            <Download className="w-4 h-4 text-gold-accent" />
-            <span>Ekspor Rekap CSV</span>
-          </button>
+          <ReportExportActions
+            onSelectFormat={(format) => {
+              setReportFormat(format);
+              setShowReportModal(true);
+            }}
+          />
         </div>
 
         {loading ? (
@@ -574,6 +579,13 @@ export default function AdminRekapPage() {
           </div>
         </div>
       )}
+
+      {/* Report Preview Center Modal */}
+      <ReportPreviewModal
+        show={showReportModal}
+        onClose={() => setShowReportModal(false)}
+        initialFormat={reportFormat}
+      />
     </div>
   );
 }

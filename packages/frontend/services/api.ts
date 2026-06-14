@@ -19,7 +19,7 @@ export function setToken(token: string | null) {
   }
 }
 
-async function fetchApi(path: string, options: RequestInit = {}) {
+export async function fetchApi(path: string, options: RequestInit = {}) {
   const token = getToken();
   const headers = new Headers(options.headers || {});
   

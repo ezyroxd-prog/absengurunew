@@ -896,15 +896,14 @@ app.post('/api/attendance/check-in', authMiddleware, async (c) => {
     s.status_type === 'rapat_gabungan'
   );
 
+  const divConfig = DIVISION_LOCATIONS[division as keyof typeof DIVISION_LOCATIONS] || DIVISION_LOCATIONS.sd;
+  const distanceToDiv = calculateDistanceMeters(lat, lng, divConfig.latitude, divConfig.longitude);
+
   if (activeSpecialStatus) {
     computedIsWithinArea = true;
     locationStatus = 'valid_special_status_location';
     eventTitle = activeSpecialStatus.title;
   } else {
-    // Get teacher's division location coordinates
-    const divConfig = DIVISION_LOCATIONS[division as keyof typeof DIVISION_LOCATIONS] || DIVISION_LOCATIONS.sd;
-    const distanceToDiv = calculateDistanceMeters(lat, lng, divConfig.latitude, divConfig.longitude);
-    
     if (distanceToDiv <= divConfig.radiusMeters) {
       computedIsWithinArea = true;
       locationStatus = 'valid_division_location';
@@ -1767,13 +1766,13 @@ app.get('/api/admin/teacher-directory', authMiddleware, async (c) => {
       if (row.att_checkout_verification_status === 'pending') {
         computedStatus = 'needs_verification';
       } else {
-        computedStatus = row.att_status;
+        computedStatus = row.att_status as string;
       }
     } else {
       if (row.is_active === 0) {
         computedStatus = 'nonaktif';
       } else if (statusRecord) {
-        computedStatus = statusRecord.status_type;
+        computedStatus = statusRecord.status_type as string;
       } else if (isTodayHoliday) {
         computedStatus = 'libur';
       } else if (isPast || (isToday && isAfterCutoff)) {
@@ -2502,6 +2501,785 @@ app.put('/api/admin/checkout-verifications/:attendanceId', authMiddleware, async
   await recomputeTeacherScoreAndSummary(c.env.DB, existing.uid, monthStr, year);
   
   return c.json({ success: true });
+});
+
+// Report Preview & Export Endpoints
+app.get('/api/admin/reports/attendance-daily', authMiddleware, async (c) => {
+  const jwt = c.get('jwtPayload');
+  if (jwt.role !== 'admin') {
+    return c.json({ error: 'Forbidden' }, 403);
+  }
+  const dateStr = c.req.query('date');
+  const division = c.req.query('division') || 'all';
+
+  if (!dateStr) {
+    return c.json({ error: 'Parameter date wajib diisi' }, 400);
+  }
+
+  // 1. Get holiday config
+  const holiday = await checkHolidayForDivision(c.env.DB, dateStr, division);
+  const isTodayHoliday = holiday && holiday.is_workday === 0;
+
+  // 2. Get active teachers
+  let teachersQuery = "SELECT uid, full_name, email, division, division_label FROM users WHERE role = 'guru' AND is_deleted = 0";
+  let teachersParams: any[] = [];
+  if (division !== 'all') {
+    teachersQuery += " AND division = ?";
+    teachersParams.push(division);
+  }
+  teachersQuery += " ORDER BY division ASC, full_name ASC";
+  const teachers = (await c.env.DB.prepare(teachersQuery).bind(...teachersParams).all()).results as any[];
+
+  // 3. Get attendance records for this date
+  const attendance = (await c.env.DB.prepare(
+    "SELECT * FROM attendance WHERE date = ?"
+  ).bind(dateStr).all()).results as any[];
+
+  // 4. Get active special statuses
+  const specialStatuses = (await c.env.DB.prepare(
+    "SELECT * FROM teacher_special_statuses WHERE date_start <= ? AND date_end >= ?"
+  ).bind(dateStr, dateStr).all()).results as any[];
+
+  // Map data
+  const rows = teachers.map((teacher: any) => {
+    const record = attendance.find((r: any) => r.uid === teacher.uid);
+    const specStatus = specialStatuses.find((s: any) => s.uid === teacher.uid);
+    
+    let computedStatus = 'belum_absen';
+    let checkInTime = '-';
+    let checkOutTime = '-';
+    let faceVerified = '-';
+    let locationStatusLabel = '-';
+    let notes = '-';
+
+    if (record) {
+      checkInTime = record.check_in_time || '-';
+      checkOutTime = record.check_out_time || '-';
+      faceVerified = record.face_verified_in === 1 ? 'Terverifikasi' : 'Tidak';
+      
+      if (record.location_status === 'valid_division_location') locationStatusLabel = 'Valid';
+      else if (record.location_status === 'valid_event_location') locationStatusLabel = 'Lokasi Kegiatan';
+      else if (record.location_status === 'valid_alkarim_location') locationStatusLabel = 'Lokasi Al-Karim';
+      else if (record.checkout_verification_status === 'pending') locationStatusLabel = 'Perlu Verifikasi';
+      else if (record.location_status === 'outside_allowed_location') locationStatusLabel = 'Di Luar Area';
+
+      computedStatus = record.status;
+      notes = record.notes || '-';
+    } else {
+      if (isTodayHoliday) {
+        computedStatus = 'libur';
+        notes = holiday.title;
+      } else if (specStatus) {
+        computedStatus = specStatus.status_type;
+        notes = specStatus.title;
+      } else {
+        const todayStr = getJakartaDateTime().dateStr;
+        if (dateStr < todayStr) {
+          computedStatus = 'tidak_hadir';
+        } else {
+          computedStatus = 'belum_absen';
+        }
+      }
+    }
+
+    return {
+      uid: teacher.uid,
+      full_name: teacher.full_name,
+      division: teacher.division,
+      division_label: teacher.division_label,
+      email: teacher.email,
+      status: computedStatus,
+      check_in_time: checkInTime,
+      check_out_time: checkOutTime,
+      face_verified: faceVerified,
+      location_status: locationStatusLabel,
+      notes: notes
+    };
+  });
+
+  const totalGuru = teachers.length;
+  const totalHadir = rows.filter(r => r.status === 'tepat_waktu' || r.status === 'terlambat').length;
+  const totalTepat = rows.filter(r => r.status === 'tepat_waktu').length;
+  const totalLambat = rows.filter(r => r.status === 'terlambat').length;
+  const totalAlpha = rows.filter(r => r.status === 'tidak_hadir').length;
+  const totalIzin = rows.filter(r => r.status === 'izin').length;
+  const totalSakit = rows.filter(r => r.status === 'sakit').length;
+  const totalLibur = rows.filter(r => r.status === 'libur').length;
+  const totalPiket = rows.filter(r => r.status === 'piket_libur').length;
+  const totalStatusKhusus = rows.filter(r => ['cuti_disetujui', 'tugas_sekolah', 'pelatihan', 'rapat_gabungan'].includes(r.status)).length;
+
+  return c.json({
+    metadata: {
+      report_type: 'daily',
+      date: dateStr,
+      division,
+      is_holiday: isTodayHoliday,
+      holiday_title: isTodayHoliday ? holiday.title : null,
+      printed_at: new Date().toISOString(),
+      printed_by: (jwt as any).full_name || (jwt as any).email || jwt.email
+    },
+    summary: {
+      total_guru: totalGuru,
+      total_hadir: totalHadir,
+      total_tepat_waktu: totalTepat,
+      total_terlambat: totalLambat,
+      total_tidak_hadir: totalAlpha,
+      total_izin: totalIzin,
+      total_sakit: totalSakit,
+      total_libur: totalLibur,
+      total_piket_libur: totalPiket,
+      total_status_khusus: totalStatusKhusus
+    },
+    rows
+  });
+});
+
+app.get('/api/admin/reports/attendance-monthly', authMiddleware, async (c) => {
+  const jwt = c.get('jwtPayload');
+  if (jwt.role !== 'admin') {
+    return c.json({ error: 'Forbidden' }, 403);
+  }
+  const monthStr = c.req.query('month');
+  const yearStr = c.req.query('year');
+  const division = c.req.query('division') || 'all';
+
+  if (!monthStr || !yearStr) {
+    return c.json({ error: 'Parameter month dan year wajib diisi' }, 400);
+  }
+
+  const year = parseInt(yearStr);
+
+  let teachersQuery = "SELECT uid, full_name, email, division, division_label FROM users WHERE role = 'guru' AND is_deleted = 0";
+  let teachersParams: any[] = [];
+  if (division !== 'all') {
+    teachersQuery += " AND division = ?";
+    teachersParams.push(division);
+  }
+  const teachers = (await c.env.DB.prepare(teachersQuery).bind(...teachersParams).all()).results as any[];
+
+  for (const teacher of teachers) {
+    const existingScore = await c.env.DB.prepare(
+      "SELECT id FROM teacher_scores WHERE uid = ? AND month = ? AND year = ?"
+    ).bind(teacher.uid, monthStr, year).first();
+    if (!existingScore) {
+      await recomputeTeacherScoreAndSummary(c.env.DB, teacher.uid as string, monthStr, year);
+    }
+  }
+
+  let scoresQuery = `
+    SELECT ts.*, u.email 
+    FROM teacher_scores ts
+    JOIN users u ON ts.uid = u.uid
+    WHERE ts.month = ? AND ts.year = ? AND u.is_deleted = 0
+  `;
+  let scoresParams: any[] = [monthStr, year];
+  if (division !== 'all') {
+    scoresQuery += " AND u.division = ?";
+    scoresParams.push(division);
+  }
+  scoresQuery += " ORDER BY u.division ASC, u.full_name ASC";
+
+  const finalScores = (await c.env.DB.prepare(scoresQuery).bind(...scoresParams).all()).results as any[];
+
+  const rows = finalScores.map((s: any, idx: number) => ({
+    no: idx + 1,
+    uid: s.uid,
+    full_name: s.full_name,
+    division: s.division,
+    division_label: s.division_label,
+    email: s.email,
+    tepat_waktu: s.total_tepat_waktu || 0,
+    terlambat: s.total_terlambat || 0,
+    tidak_hadir: s.total_tidak_hadir || 0,
+    izin: s.total_izin || 0,
+    sakit: s.total_sakit || 0,
+    libur: s.total_libur || 0,
+    piket_libur: s.total_piket_libur || 0,
+    score: s.score || 0,
+    predicate: s.predicate || 'Baik'
+  }));
+
+  const totalGuru = rows.length;
+  const totalWorkDays = finalScores[0]?.total_work_days || 20;
+  const totalLibur = finalScores[0]?.total_libur || 0;
+  const totalTepat = rows.reduce((acc, curr) => acc + curr.tepat_waktu, 0);
+  const totalLambat = rows.reduce((acc, curr) => acc + curr.terlambat, 0);
+  const totalAlpha = rows.reduce((acc, curr) => acc + curr.tidak_hadir, 0);
+  const totalIzin = rows.reduce((acc, curr) => acc + curr.izin, 0);
+  const totalSakit = rows.reduce((acc, curr) => acc + curr.sakit, 0);
+  const totalPiket = rows.reduce((acc, curr) => acc + curr.piket_libur, 0);
+  
+  let totalPresencePercentage = 0;
+  finalScores.forEach((s: any) => {
+    totalPresencePercentage += s.attendance_percentage || 0;
+  });
+  const avgPresence = totalGuru > 0 ? Math.round(totalPresencePercentage / totalGuru) : 0;
+
+  return c.json({
+    metadata: {
+      report_type: 'monthly',
+      month: monthStr,
+      year: yearStr,
+      division,
+      total_work_days: totalWorkDays,
+      total_libur: totalLibur,
+      printed_at: new Date().toISOString(),
+      printed_by: (jwt as any).full_name || (jwt as any).email || jwt.email
+    },
+    summary: {
+      total_guru: totalGuru,
+      total_work_days: totalWorkDays,
+      total_libur: totalLibur,
+      total_tepat_waktu: totalTepat,
+      total_terlambat: totalLambat,
+      total_tidak_hadir: totalAlpha,
+      total_izin: totalIzin,
+      total_sakit: totalSakit,
+      total_piket_libur: totalPiket,
+      avg_presence: avgPresence
+    },
+    rows
+  });
+});
+
+app.get('/api/admin/reports/teacher-scores', authMiddleware, async (c) => {
+  const jwt = c.get('jwtPayload');
+  if (jwt.role !== 'admin') {
+    return c.json({ error: 'Forbidden' }, 403);
+  }
+  const monthStr = c.req.query('month');
+  const yearStr = c.req.query('year');
+  const division = c.req.query('division') || 'all';
+
+  if (!monthStr || !yearStr) {
+    return c.json({ error: 'Parameter month dan year wajib diisi' }, 400);
+  }
+
+  const year = parseInt(yearStr);
+
+  let teachersQuery = "SELECT uid, full_name, email, division, division_label FROM users WHERE role = 'guru' AND is_deleted = 0";
+  let teachersParams: any[] = [];
+  if (division !== 'all') {
+    teachersQuery += " AND division = ?";
+    teachersParams.push(division);
+  }
+  const teachers = (await c.env.DB.prepare(teachersQuery).bind(...teachersParams).all()).results as any[];
+
+  for (const teacher of teachers) {
+    const existingScore = await c.env.DB.prepare(
+      "SELECT id FROM teacher_scores WHERE uid = ? AND month = ? AND year = ?"
+    ).bind(teacher.uid, monthStr, year).first();
+    if (!existingScore) {
+      await recomputeTeacherScoreAndSummary(c.env.DB, teacher.uid as string, monthStr, year);
+    }
+  }
+
+  let scoreQuery = `
+    SELECT ts.*, u.email 
+    FROM teacher_scores ts
+    JOIN users u ON ts.uid = u.uid
+    WHERE ts.month = ? AND ts.year = ? AND u.is_deleted = 0
+  `;
+  let scoreParams: any[] = [monthStr, year];
+  if (division !== 'all') {
+    scoreQuery += " AND u.division = ?";
+    scoreParams.push(division);
+  }
+  scoreQuery += ` ORDER BY ts.score DESC, ts.total_tepat_waktu DESC, ts.total_terlambat ASC, u.full_name ASC`;
+
+  const sortedScores = (await c.env.DB.prepare(scoreQuery).bind(...scoreParams).all()).results as any[];
+
+  const rows = sortedScores.map((s: any, idx: number) => ({
+    no: idx + 1,
+    uid: s.uid,
+    full_name: s.full_name,
+    division: s.division,
+    division_label: s.division_label,
+    email: s.email,
+    tepat_waktu: s.total_tepat_waktu || 0,
+    terlambat: s.total_terlambat || 0,
+    tidak_hadir: s.total_tidak_hadir || 0,
+    izin: s.total_izin || 0,
+    sakit: s.total_sakit || 0,
+    check_out_missing: s.total_check_out_missing || 0,
+    score: s.score || 0,
+    predicate: s.predicate || 'Baik'
+  }));
+
+  const totalGuru = rows.length;
+  let totalScoreSum = 0;
+  let highestScore = 0;
+  let lowestScore = 100;
+  let sangatBaikCount = 0;
+  let perluPembinaanCount = 0;
+  let totalAlpha = 0;
+  let totalTerlambat = 0;
+
+  if (totalGuru > 0) {
+    lowestScore = rows[0].score;
+    rows.forEach(r => {
+      totalScoreSum += r.score;
+      if (r.score > highestScore) highestScore = r.score;
+      if (r.score < lowestScore) lowestScore = r.score;
+      if (r.predicate === 'Sangat Baik') sangatBaikCount++;
+      if (r.predicate === 'Perlu Pembinaan' || r.predicate === 'Perhatian Khusus') perluPembinaanCount++;
+      totalAlpha += r.tidak_hadir;
+      totalTerlambat += r.terlambat;
+    });
+  } else {
+    lowestScore = 0;
+  }
+
+  const avgScore = totalGuru > 0 ? Math.round(totalScoreSum / totalGuru) : 0;
+
+  return c.json({
+    metadata: {
+      report_type: 'score',
+      month: monthStr,
+      year: yearStr,
+      division,
+      printed_at: new Date().toISOString(),
+      printed_by: (jwt as any).full_name || (jwt as any).email || jwt.email
+    },
+    summary: {
+      avg_score: avgScore,
+      highest_score: highestScore,
+      lowest_score: lowestScore,
+      sangat_baik_count: sangatBaikCount,
+      perlu_pembinaan_count: perluPembinaanCount,
+      total_tidak_hadir: totalAlpha,
+      total_terlambat: totalTerlambat,
+      total_guru: totalGuru
+    },
+    rows
+  });
+});
+
+app.get('/api/admin/reports/preview', authMiddleware, async (c) => {
+  const jwt = c.get('jwtPayload');
+  if (jwt.role !== 'admin') {
+    return c.json({ error: 'Forbidden' }, 403);
+  }
+  const type = c.req.query('type') || 'daily';
+  const format = c.req.query('format') || 'pdf';
+  const date = c.req.query('date');
+  const month = c.req.query('month');
+  const year = c.req.query('year');
+  const division = c.req.query('division') || 'all';
+
+  let holidayInfo = null;
+  let effectiveWorkdays = 0;
+  let holidayCount = 0;
+
+  if (type === 'daily') {
+    if (!date) return c.json({ error: 'Parameter date wajib diisi' }, 400);
+    const holiday = await checkHolidayForDivision(c.env.DB, date, division);
+    if (holiday && holiday.is_workday === 0) {
+      holidayInfo = holiday.title;
+      holidayCount = 1;
+    } else {
+      const parsedDate = new Date(date);
+      const dayOfWeek = parsedDate.getDay();
+      if (dayOfWeek === 0 || dayOfWeek === 6) {
+        holidayInfo = 'Akhir Pekan (Weekend)';
+        holidayCount = 1;
+      } else {
+        effectiveWorkdays = 1;
+      }
+    }
+  } else {
+    if (!month || !year) return c.json({ error: 'Parameter month dan year wajib diisi' }, 400);
+    const prefix = `${year}-${month}`;
+    const calendarDays = (await c.env.DB.prepare(
+      "SELECT * FROM school_calendar WHERE date LIKE ?"
+    ).bind(`${prefix}%`).all()).results as any[];
+    
+    const daysInMonth = new Date(parseInt(year), parseInt(month), 0).getDate();
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dayStr = String(day).padStart(2, '0');
+      const dateStr = `${prefix}-${dayStr}`;
+      const parsedDate = new Date(dateStr);
+      const dayOfWeek = parsedDate.getDay();
+      const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+
+      const cal = calendarDays.find((h: any) => {
+        if (h.date !== dateStr) return false;
+        const appliesTo = h.applies_to.toLowerCase();
+        return appliesTo === 'all' || appliesTo === division.toLowerCase();
+      });
+
+      if (cal) {
+        if (cal.is_workday === 0) holidayCount++;
+        else effectiveWorkdays++;
+      } else {
+        if (isWeekend) holidayCount++;
+        else effectiveWorkdays++;
+      }
+    }
+  }
+
+  let reportData: any = null;
+  
+  if (type === 'daily') {
+    const holiday = await checkHolidayForDivision(c.env.DB, date!, division);
+    const isTodayHoliday = holiday && holiday.is_workday === 0;
+
+    let teachersQuery = "SELECT uid, full_name, email, division, division_label FROM users WHERE role = 'guru' AND is_deleted = 0";
+    let teachersParams: any[] = [];
+    if (division !== 'all') {
+      teachersQuery += " AND division = ?";
+      teachersParams.push(division);
+    }
+    teachersQuery += " ORDER BY division ASC, full_name ASC";
+    const teachers = (await c.env.DB.prepare(teachersQuery).bind(...teachersParams).all()).results as any[];
+
+    const attendance = (await c.env.DB.prepare(
+      "SELECT * FROM attendance WHERE date = ?"
+    ).bind(date).all()).results as any[];
+
+    const specialStatuses = (await c.env.DB.prepare(
+      "SELECT * FROM teacher_special_statuses WHERE date_start <= ? AND date_end >= ?"
+    ).bind(date, date).all()).results as any[];
+
+    const rows = teachers.map((teacher: any) => {
+      const record = attendance.find((r: any) => r.uid === teacher.uid);
+      const specStatus = specialStatuses.find((s: any) => s.uid === teacher.uid);
+      
+      let computedStatus = 'belum_absen';
+      let checkInTime = '-';
+      let checkOutTime = '-';
+      let faceVerified = '-';
+      let locationStatusLabel = '-';
+      let notes = '-';
+
+      if (record) {
+        checkInTime = record.check_in_time || '-';
+        checkOutTime = record.check_out_time || '-';
+        faceVerified = record.face_verified_in === 1 ? 'Terverifikasi' : 'Tidak';
+        
+        if (record.location_status === 'valid_division_location') locationStatusLabel = 'Valid';
+        else if (record.location_status === 'valid_event_location') locationStatusLabel = 'Lokasi Kegiatan';
+        else if (record.location_status === 'valid_alkarim_location') locationStatusLabel = 'Lokasi Al-Karim';
+        else if (record.checkout_verification_status === 'pending') locationStatusLabel = 'Perlu Verifikasi';
+        else if (record.location_status === 'outside_allowed_location') locationStatusLabel = 'Di Luar Area';
+
+        computedStatus = record.status;
+        notes = record.notes || '-';
+      } else {
+        if (isTodayHoliday) {
+          computedStatus = 'libur';
+          notes = holiday.title;
+        } else if (specStatus) {
+          computedStatus = specStatus.status_type;
+          notes = specStatus.title;
+        } else {
+          const todayStr = getJakartaDateTime().dateStr;
+          if (date! < todayStr) {
+            computedStatus = 'tidak_hadir';
+          } else {
+            computedStatus = 'belum_absen';
+          }
+        }
+      }
+
+      return {
+        uid: teacher.uid,
+        full_name: teacher.full_name,
+        division: teacher.division,
+        division_label: teacher.division_label,
+        email: teacher.email,
+        status: computedStatus,
+        check_in_time: checkInTime,
+        check_out_time: checkOutTime,
+        face_verified: faceVerified,
+        location_status: locationStatusLabel,
+        notes: notes
+      };
+    });
+
+    let totalGuru = teachers.length;
+    let totalHadir = rows.filter(r => r.status === 'tepat_waktu' || r.status === 'terlambat').length;
+    let totalTepat = rows.filter(r => r.status === 'tepat_waktu').length;
+    let totalLambat = rows.filter(r => r.status === 'terlambat').length;
+    let totalAlpha = rows.filter(r => r.status === 'tidak_hadir').length;
+    let totalIzin = rows.filter(r => r.status === 'izin').length;
+    let totalSakit = rows.filter(r => r.status === 'sakit').length;
+    let totalLibur = rows.filter(r => r.status === 'libur').length;
+    let totalPiket = rows.filter(r => r.status === 'piket_libur').length;
+    let totalStatusKhusus = rows.filter(r => ['cuti_disetujui', 'tugas_sekolah', 'pelatihan', 'rapat_gabungan'].includes(r.status)).length;
+
+    reportData = {
+      metadata: {
+        report_type: 'daily',
+        format,
+        date,
+        division,
+        is_holiday: isTodayHoliday,
+        holiday_title: isTodayHoliday ? holiday.title : null,
+        effective_workdays: isTodayHoliday ? 0 : 1,
+        holiday_count: isTodayHoliday ? 1 : 0,
+        printed_at: new Date().toISOString(),
+        printed_by: (jwt as any).full_name || (jwt as any).email || jwt.email
+      },
+      summary: {
+        total_guru: totalGuru,
+        total_hadir: totalHadir,
+        total_tepat_waktu: totalTepat,
+        total_terlambat: totalLambat,
+        total_tidak_hadir: totalAlpha,
+        total_izin: totalIzin,
+        total_sakit: totalSakit,
+        total_libur: totalLibur,
+        total_piket_libur: totalPiket,
+        total_status_khusus: totalStatusKhusus
+      },
+      rows
+    };
+  } else if (type === 'monthly') {
+    let teachersQuery = "SELECT uid, full_name, email, division, division_label FROM users WHERE role = 'guru' AND is_deleted = 0";
+    let teachersParams: any[] = [];
+    if (division !== 'all') {
+      teachersQuery += " AND division = ?";
+      teachersParams.push(division);
+    }
+    const teachers = (await c.env.DB.prepare(teachersQuery).bind(...teachersParams).all()).results as any[];
+
+    for (const teacher of teachers) {
+      const existingScore = await c.env.DB.prepare(
+        "SELECT id FROM teacher_scores WHERE uid = ? AND month = ? AND year = ?"
+      ).bind(teacher.uid, month, parseInt(year!)).first();
+      if (!existingScore) {
+        await recomputeTeacherScoreAndSummary(c.env.DB, teacher.uid as string, month!, parseInt(year!));
+      }
+    }
+
+    let scoresQuery = `
+      SELECT ts.*, u.email 
+      FROM teacher_scores ts
+      JOIN users u ON ts.uid = u.uid
+      WHERE ts.month = ? AND ts.year = ? AND u.is_deleted = 0
+    `;
+    let scoresParams: any[] = [month, parseInt(year!)];
+    if (division !== 'all') {
+      scoresQuery += " AND u.division = ?";
+      scoresParams.push(division);
+    }
+    scoresQuery += " ORDER BY u.division ASC, u.full_name ASC";
+
+    const finalScores = (await c.env.DB.prepare(scoresQuery).bind(...scoresParams).all()).results as any[];
+
+    const rows = finalScores.map((s: any, idx: number) => ({
+      no: idx + 1,
+      uid: s.uid,
+      full_name: s.full_name,
+      division: s.division,
+      division_label: s.division_label,
+      email: s.email,
+      tepat_waktu: s.total_tepat_waktu || 0,
+      terlambat: s.total_terlambat || 0,
+      tidak_hadir: s.total_tidak_hadir || 0,
+      izin: s.total_izin || 0,
+      sakit: s.total_sakit || 0,
+      libur: s.total_libur || 0,
+      piket_libur: s.total_piket_libur || 0,
+      score: s.score || 0,
+      predicate: s.predicate || 'Baik'
+    }));
+
+    const totalGuru = rows.length;
+    const totalTepat = rows.reduce((acc, curr) => acc + curr.tepat_waktu, 0);
+    const totalLambat = rows.reduce((acc, curr) => acc + curr.terlambat, 0);
+    const totalAlpha = rows.reduce((acc, curr) => acc + curr.tidak_hadir, 0);
+    const totalIzin = rows.reduce((acc, curr) => acc + curr.izin, 0);
+    const totalSakit = rows.reduce((acc, curr) => acc + curr.sakit, 0);
+    const totalPiket = rows.reduce((acc, curr) => acc + curr.piket_libur, 0);
+    
+    let totalPresencePercentage = 0;
+    finalScores.forEach((s: any) => {
+      totalPresencePercentage += s.attendance_percentage || 0;
+    });
+    const avgPresence = totalGuru > 0 ? Math.round(totalPresencePercentage / totalGuru) : 0;
+
+    reportData = {
+      metadata: {
+        report_type: 'monthly',
+        format,
+        month,
+        year,
+        division,
+        effective_workdays: effectiveWorkdays,
+        holiday_count: holidayCount,
+        printed_at: new Date().toISOString(),
+        printed_by: (jwt as any).full_name || (jwt as any).email || jwt.email
+      },
+      summary: {
+        total_guru: totalGuru,
+        total_work_days: effectiveWorkdays,
+        total_libur: holidayCount,
+        total_tepat_waktu: totalTepat,
+        total_terlambat: totalLambat,
+        total_tidak_hadir: totalAlpha,
+        total_izin: totalIzin,
+        total_sakit: totalSakit,
+        total_piket_libur: totalPiket,
+        avg_presence: avgPresence
+      },
+      rows
+    };
+  } else if (type === 'score') {
+    let teachersQuery = "SELECT uid, full_name, email, division, division_label FROM users WHERE role = 'guru' AND is_deleted = 0";
+    let teachersParams: any[] = [];
+    if (division !== 'all') {
+      teachersQuery += " AND division = ?";
+      teachersParams.push(division);
+    }
+    const teachers = (await c.env.DB.prepare(teachersQuery).bind(...teachersParams).all()).results as any[];
+
+    for (const teacher of teachers) {
+      const existingScore = await c.env.DB.prepare(
+        "SELECT id FROM teacher_scores WHERE uid = ? AND month = ? AND year = ?"
+      ).bind(teacher.uid, month, parseInt(year!)).first();
+      if (!existingScore) {
+        await recomputeTeacherScoreAndSummary(c.env.DB, teacher.uid as string, month!, parseInt(year!));
+      }
+    }
+
+    let scoreQuery = `
+      SELECT ts.*, u.email 
+      FROM teacher_scores ts
+      JOIN users u ON ts.uid = u.uid
+      WHERE ts.month = ? AND ts.year = ? AND u.is_deleted = 0
+    `;
+    let scoreParams: any[] = [month, parseInt(year!)];
+    if (division !== 'all') {
+      scoreQuery += " AND u.division = ?";
+      scoreParams.push(division);
+    }
+    scoreQuery += ` ORDER BY ts.score DESC, ts.total_tepat_waktu DESC, ts.total_terlambat ASC, u.full_name ASC`;
+
+    const sortedScores = (await c.env.DB.prepare(scoreQuery).bind(...scoreParams).all()).results as any[];
+
+    const rows = sortedScores.map((s: any, idx: number) => ({
+      no: idx + 1,
+      uid: s.uid,
+      full_name: s.full_name,
+      division: s.division,
+      division_label: s.division_label,
+      email: s.email,
+      tepat_waktu: s.total_tepat_waktu || 0,
+      terlambat: s.total_terlambat || 0,
+      tidak_hadir: s.total_tidak_hadir || 0,
+      izin: s.total_izin || 0,
+      sakit: s.total_sakit || 0,
+      check_out_missing: s.total_check_out_missing || 0,
+      score: s.score || 0,
+      predicate: s.predicate || 'Baik'
+    }));
+
+    const totalGuru = rows.length;
+    let totalScoreSum = 0;
+    let highestScore = 0;
+    let lowestScore = 100;
+    let sangatBaikCount = 0;
+    let perluPembinaanCount = 0;
+    let totalAlpha = 0;
+    let totalTerlambat = 0;
+
+    if (totalGuru > 0) {
+      lowestScore = rows[0].score;
+      rows.forEach(r => {
+        totalScoreSum += r.score;
+        if (r.score > highestScore) highestScore = r.score;
+        if (r.score < lowestScore) lowestScore = r.score;
+        if (r.predicate === 'Sangat Baik') sangatBaikCount++;
+        if (r.predicate === 'Perlu Pembinaan' || r.predicate === 'Perhatian Khusus') perluPembinaanCount++;
+        totalAlpha += r.tidak_hadir;
+        totalTerlambat += r.terlambat;
+      });
+    } else {
+      lowestScore = 0;
+    }
+
+    const avgScore = totalGuru > 0 ? Math.round(totalScoreSum / totalGuru) : 0;
+
+    reportData = {
+      metadata: {
+        report_type: 'score',
+        format,
+        month,
+        year,
+        division,
+        effective_workdays: effectiveWorkdays,
+        holiday_count: holidayCount,
+        printed_at: new Date().toISOString(),
+        printed_by: (jwt as any).full_name || (jwt as any).email || jwt.email
+      },
+      summary: {
+        avg_score: avgScore,
+        highest_score: highestScore,
+        lowest_score: lowestScore,
+        sangat_baik_count: sangatBaikCount,
+        perlu_pembinaan_count: perluPembinaanCount,
+        total_tidak_hadir: totalAlpha,
+        total_terlambat: totalTerlambat,
+        total_guru: totalGuru
+      },
+      rows
+    };
+  }
+
+  if (format === 'excel') {
+    let calendarQuery = "SELECT * FROM school_calendar";
+    let calendarParams: any[] = [];
+    if (type === 'daily') {
+      calendarQuery += " WHERE date = ?";
+      calendarParams.push(date);
+    } else {
+      calendarQuery += " WHERE date LIKE ?";
+      calendarParams.push(`${year}-${month}%`);
+    }
+    calendarQuery += " ORDER BY date ASC";
+    const calItems = (await c.env.DB.prepare(calendarQuery).bind(...calendarParams).all()).results as any[];
+
+    let statusQuery = `
+      SELECT ts.*, u.full_name, u.division 
+      FROM teacher_special_statuses ts
+      JOIN users u ON ts.uid = u.uid
+    `;
+    let statusParams: any[] = [];
+    if (type === 'daily') {
+      statusQuery += " WHERE ts.date_start <= ? AND ts.date_end >= ?";
+      statusParams.push(date, date);
+    } else {
+      const prefix = `${year}-${month}`;
+      statusQuery += " WHERE (ts.date_start LIKE ? OR ts.date_end LIKE ? OR (ts.date_start <= ? AND ts.date_end >= ?))";
+      statusParams.push(`${prefix}%`, `${prefix}%`, `${prefix}-31`, `${prefix}-01`);
+    }
+    if (division !== 'all') {
+      statusQuery += " AND u.division = ?";
+      statusParams.push(division);
+    }
+    statusQuery += " ORDER BY ts.date_start ASC";
+    const specItems = (await c.env.DB.prepare(statusQuery).bind(...statusParams).all()).results as any[];
+
+    let eventQuery = "SELECT * FROM official_events";
+    let eventParams: any[] = [];
+    if (type === 'daily') {
+      eventQuery += " WHERE date_start <= ? AND date_end >= ?";
+      eventParams.push(date, date);
+    } else {
+      const prefix = `${year}-${month}`;
+      eventQuery += " WHERE (date_start LIKE ? OR date_end LIKE ? OR (date_start <= ? AND date_end >= ?))";
+      eventParams.push(`${prefix}%`, `${prefix}%`, `${prefix}-31`, `${prefix}-01`);
+    }
+    const evItems = (await c.env.DB.prepare(eventQuery).bind(...eventParams).all()).results as any[];
+
+    reportData.calendar_holidays = calItems || [];
+    reportData.special_statuses = specItems || [];
+    reportData.official_events = evItems || [];
+  }
+
+  return c.json(reportData);
 });
 
 // File Upload (Base64 data URL fallback)
