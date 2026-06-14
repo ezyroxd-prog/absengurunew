@@ -8,74 +8,40 @@ import { isBelumAbsen } from "../../../utils/dashboardStats";
 import { Search, LayoutGrid, List, Edit3, User, Clock, CheckCircle, XCircle, Info, ChevronRight, Loader2 } from "lucide-react";
 
 interface TeacherDirectoryProps {
-  teachers: UserProfile[];
-  records: AttendanceRecord[];
-  scores: TeacherScore[];
+  directoryItems: Array<{ teacher: UserProfile; attendance: AttendanceRecord | null; score: TeacherScore | null; computedStatus: string }>;
   activeDivision: string;
   onSelectDivision: (div: string) => void;
   onSelectTeacher: (teacher: UserProfile) => void;
   onOpenEditStatus: (teacher: UserProfile, rec?: AttendanceRecord) => void;
   isLoading: boolean;
+  searchQuery: string;
+  onChangeSearch: (q: string) => void;
+  statusFilter: string;
+  onChangeStatus: (s: string) => void;
+  divisionCounts: Record<string, number>;
 }
 
 type ViewMode = "card" | "table";
 
 export const TeacherDirectory: React.FC<TeacherDirectoryProps> = ({
-  teachers,
-  records,
-  scores,
+  directoryItems,
   activeDivision,
   onSelectDivision,
   onSelectTeacher,
   onOpenEditStatus,
   isLoading,
+  searchQuery,
+  onChangeSearch,
+  statusFilter,
+  onChangeStatus,
+  divisionCounts,
 }) => {
-  const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string>("all");
   const [viewMode, setViewMode] = useState<ViewMode>("table");
 
-  // Fetch helper records for a teacher
-  const getAttendanceRecord = (uid: string) => records.find(r => r.uid === uid);
-  const getTeacherScore = (uid: string) => scores.find(s => s.uid === uid);
+  const finalFiltered = directoryItems || [];
 
-  // Status text resolver for filtering
-  const getStatusKey = (rec?: AttendanceRecord): string => {
-    if (isBelumAbsen(rec)) return "belum_absen";
-    return rec?.status || "belum_absen";
-  };
-
-  // 1. Division filtering
-  const divisionFiltered = React.useMemo(() => {
-    if (activeDivision === "all") return teachers;
-    return teachers.filter(t => t.division === activeDivision);
-  }, [teachers, activeDivision]);
-
-  // 2. Search query filtering
-  const searchFiltered = React.useMemo(() => {
-    if (!searchQuery.trim()) return divisionFiltered;
-    const q = searchQuery.toLowerCase();
-    return divisionFiltered.filter(t => t.full_name.toLowerCase().includes(q));
-  }, [divisionFiltered, searchQuery]);
-
-  // 3. Status filtering
-  const finalFiltered = React.useMemo(() => {
-    if (statusFilter === "all") return searchFiltered;
-    return searchFiltered.filter(t => {
-      const rec = getAttendanceRecord(t.uid);
-      const statusKey = getStatusKey(rec);
-      
-      // Map 'tidak_hadir' to Alpha
-      if (statusFilter === "tidak_hadir") {
-        return statusKey === "tidak_hadir";
-      }
-      return statusKey === statusFilter;
-    });
-  }, [searchFiltered, statusFilter, records]);
-
-  // Count active teachers per division for badges
   const getDivisionCount = (divKey: string) => {
-    if (divKey === "all") return teachers.length;
-    return teachers.filter(t => t.division === divKey).length;
+    return divisionCounts[divKey] || 0;
   };
 
   const divisions = [
@@ -111,7 +77,7 @@ export const TeacherDirectory: React.FC<TeacherDirectoryProps> = ({
             <input
               type="text"
               value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
+              onChange={e => onChangeSearch(e.target.value)}
               placeholder="Cari nama guru..."
               className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-navy/20 text-xs text-slate-700 font-sans"
             />
@@ -121,7 +87,7 @@ export const TeacherDirectory: React.FC<TeacherDirectoryProps> = ({
           <div className="w-full sm:w-48">
             <select
               value={statusFilter}
-              onChange={e => setStatusFilter(e.target.value)}
+              onChange={e => onChangeStatus(e.target.value)}
               className="w-full bg-slate-50 text-slate-700 text-xs font-bold rounded-xl px-3 py-2 border border-slate-200 focus:outline-none focus:ring-2 focus:ring-primary-navy/20 cursor-pointer h-[34px]"
             >
               <option value="all">🟢 Semua Status</option>
@@ -188,7 +154,7 @@ export const TeacherDirectory: React.FC<TeacherDirectoryProps> = ({
           <Loader2 className="w-8 h-8 animate-spin text-primary-navy mx-auto mb-2" />
           <span className="text-xs text-slate-400 font-semibold font-sans">Memuat data guru...</span>
         </div>
-      ) : divisionFiltered.length === 0 ? (
+      ) : divisionCounts[activeDivision] === 0 ? (
         <div className="py-12 text-center border border-dashed border-slate-200 rounded-2xl">
           <Info className="w-10 h-10 text-slate-200 mx-auto mb-2" />
           <h4 className="text-sm font-bold text-primary-navy">Belum ada guru di divisi ini</h4>
@@ -204,9 +170,7 @@ export const TeacherDirectory: React.FC<TeacherDirectoryProps> = ({
         <>
           {/* Mobile View: force Cards view. Desktop: conditional card / table */}
           <div className={`grid grid-cols-1 gap-3.5 md:hidden ${viewMode === "card" ? "md:grid md:grid-cols-2 lg:grid-cols-3" : ""}`}>
-            {finalFiltered.map(teacher => {
-              const rec = getAttendanceRecord(teacher.uid);
-              const score = getTeacherScore(teacher.uid);
+            {finalFiltered.map(({ teacher, attendance: rec, score, computedStatus }) => {
               return (
                 <div
                   key={teacher.uid}
@@ -247,7 +211,7 @@ export const TeacherDirectory: React.FC<TeacherDirectoryProps> = ({
                     </div>
 
                     <div className="flex items-center gap-2 flex-shrink-0">
-                      <StatusBadge status={getStatusKey(rec) as AttendanceStatus | "belum_absen"} />
+                      <StatusBadge status={computedStatus as AttendanceStatus | "belum_absen"} />
                     </div>
                   </div>
 
@@ -265,7 +229,7 @@ export const TeacherDirectory: React.FC<TeacherDirectoryProps> = ({
                     <button
                       onClick={e => {
                         e.stopPropagation();
-                        onOpenEditStatus(teacher, rec);
+                        onOpenEditStatus(teacher, rec || undefined);
                       }}
                       className="py-1 px-3 bg-slate-50 hover:bg-slate-100 border border-slate-100 rounded-lg text-[9px] font-bold text-primary-navy flex items-center gap-1 transition-all cursor-pointer"
                     >
@@ -295,9 +259,7 @@ export const TeacherDirectory: React.FC<TeacherDirectoryProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {finalFiltered.map(teacher => {
-                    const rec = getAttendanceRecord(teacher.uid);
-                    const score = getTeacherScore(teacher.uid);
+                  {finalFiltered.map(({ teacher, attendance: rec, score, computedStatus }) => {
                     return (
                       <tr
                         key={teacher.uid}
@@ -322,7 +284,7 @@ export const TeacherDirectory: React.FC<TeacherDirectoryProps> = ({
 
                         {/* Status Badge */}
                         <td className="py-3.5 px-4">
-                          <StatusBadge status={getStatusKey(rec) as AttendanceStatus | "belum_absen"} />
+                          <StatusBadge status={computedStatus as AttendanceStatus | "belum_absen"} />
                         </td>
 
                         {/* Check-in time */}
@@ -369,7 +331,10 @@ export const TeacherDirectory: React.FC<TeacherDirectoryProps> = ({
                         {/* Action Buttons */}
                         <td className="py-3.5 px-4 text-center" onClick={e => e.stopPropagation()}>
                           <button
-                            onClick={() => onOpenEditStatus(teacher, rec)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenEditStatus(teacher, rec || undefined);
+                            }}
                             className="inline-flex items-center gap-1.5 py-1.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[10px] font-bold transition-all cursor-pointer mx-auto"
                           >
                             <Edit3 className="w-3 h-3 text-primary-navy" />
@@ -386,9 +351,7 @@ export const TeacherDirectory: React.FC<TeacherDirectoryProps> = ({
 
           {/* Desktop Grid Cards view (if toggled) */}
           <div className={`hidden ${viewMode === "card" ? "md:grid md:grid-cols-2 lg:grid-cols-3 gap-4" : ""}`}>
-            {finalFiltered.map(teacher => {
-              const rec = getAttendanceRecord(teacher.uid);
-              const score = getTeacherScore(teacher.uid);
+            {finalFiltered.map(({ teacher, attendance: rec, score, computedStatus }) => {
               return (
                 <div
                   key={teacher.uid}
@@ -429,7 +392,7 @@ export const TeacherDirectory: React.FC<TeacherDirectoryProps> = ({
                     </div>
 
                     <div className="flex items-center gap-2 flex-shrink-0">
-                      <StatusBadge status={getStatusKey(rec) as AttendanceStatus | "belum_absen"} />
+                      <StatusBadge status={computedStatus as AttendanceStatus | "belum_absen"} />
                     </div>
                   </div>
 
@@ -447,7 +410,7 @@ export const TeacherDirectory: React.FC<TeacherDirectoryProps> = ({
                     <button
                       onClick={e => {
                         e.stopPropagation();
-                        onOpenEditStatus(teacher, rec);
+                        onOpenEditStatus(teacher, rec || undefined);
                       }}
                       className="py-1 px-3 bg-slate-50 hover:bg-slate-100 border border-slate-100 rounded-lg text-[10px] font-bold text-primary-navy flex items-center gap-1.5 transition-all cursor-pointer"
                     >

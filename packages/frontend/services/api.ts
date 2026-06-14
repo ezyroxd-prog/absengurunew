@@ -220,6 +220,37 @@ export const api = {
     });
   },
   
+  // Admin Dashboard API
+  async getAdminDashboardSummary(date: string, division = "all"): Promise<any> {
+    return fetchApi(`/api/admin/dashboard-summary?date=${date}&division=${division}`);
+  },
+
+  async getAdminDivisionPerformance(date: string, month: string, year: number): Promise<any> {
+    return fetchApi(`/api/admin/division-performance?date=${date}&month=${month}&year=${year}`);
+  },
+
+  async getAdminLeaderboard(month: string, year: number, division = "all", sort = "score_desc"): Promise<any> {
+    return fetchApi(`/api/admin/leaderboard?month=${month}&year=${year}&division=${division}&sort=${sort}`);
+  },
+
+  async getAdminTeacherDirectory(date: string, division = "all", status = "all", search = ""): Promise<any> {
+    const query = new URLSearchParams({
+      date,
+      division,
+      status,
+      search: search.trim()
+    }).toString();
+    return fetchApi(`/api/admin/teacher-directory?${query}`);
+  },
+
+  async getAdminTeacherProfile(uid: string): Promise<any> {
+    return fetchApi(`/api/admin/teacher-profile/${uid}`);
+  },
+
+  async getAdminTeacherScoreHistory(uid: string): Promise<any> {
+    return fetchApi(`/api/admin/teacher-score-history/${uid}`);
+  },
+
   getAbsoluteImageUrl(relativeUrl: string | undefined | null): string {
     if (!relativeUrl) return "";
     if (relativeUrl.startsWith("http") || relativeUrl.startsWith("data:")) return relativeUrl;

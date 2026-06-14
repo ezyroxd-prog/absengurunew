@@ -5,9 +5,11 @@ import { Users, CheckCircle2, Clock, ShieldAlert, Heart, CalendarDays, UserCheck
 interface LiveAttendanceSummaryProps {
   stats: AttendanceStats;
   lastRefresh: Date;
+  onRefresh: () => void;
+  isLoading: boolean;
 }
 
-export const LiveAttendanceSummary: React.FC<LiveAttendanceSummaryProps> = ({ stats, lastRefresh }) => {
+export const LiveAttendanceSummary: React.FC<LiveAttendanceSummaryProps> = ({ stats, lastRefresh, onRefresh, isLoading }) => {
   const formatTime = (date: Date) => {
     return date.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
   };
@@ -107,13 +109,22 @@ export const LiveAttendanceSummary: React.FC<LiveAttendanceSummaryProps> = ({ st
               LIVE
             </span>
           </div>
-          <p className="text-xs text-slate-400 font-medium mt-1">
-            Pantau kehadiran guru secara real-time berdasarkan data absensi hari ini.
+          <p className="text-xs text-slate-450 font-medium mt-1">
+            Data diperbarui saat refresh / setelah aksi.
           </p>
         </div>
-        <div className="flex items-center gap-1.5 text-xs text-slate-400 font-semibold bg-slate-50 px-3.5 py-1.5 rounded-xl border border-slate-100/50 self-start sm:self-auto font-sans">
-          <span>Diperbarui</span>
-          <strong className="text-slate-600 font-bold">{formatTime(lastRefresh)} WIB</strong>
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 text-xs text-slate-400 font-semibold bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-100/50 font-sans">
+            <span>Diperbarui</span>
+            <strong className="text-slate-600 font-bold">{formatTime(lastRefresh)} WIB</strong>
+          </div>
+          <button
+            onClick={onRefresh}
+            disabled={isLoading}
+            className="flex items-center gap-1.5 py-1.5 px-3 bg-primary-navy hover:bg-primary-navy/95 text-white text-[11px] font-bold rounded-xl shadow-sm cursor-pointer transition-all disabled:opacity-50"
+          >
+            <span>Refresh Data</span>
+          </button>
         </div>
       </div>
 

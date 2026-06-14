@@ -47,25 +47,43 @@ export default function AdminDashboardPage() {
 
   /* ─ Attendance data ─ */
   const [selectedDate, setSelectedDate] = useState<string>(getJakartaDateString());
-  const [teachers, setTeachers]         = useState<UserProfile[]>([]);
-  const [records, setRecords]           = useState<AttendanceRecord[]>([]);
-  const [loading, setLoading]           = useState<boolean>(true);
-  const [lastRefresh, setLastRefresh]   = useState<Date>(new Date());
+  const [stats, setStats] = useState<any>({ total: 0, sudahMasuk: 0, tepat: 0, terlambat: 0, belum: 0, izin: 0, sakit: 0, alpha: 0 });
+  const [loadingStats, setLoadingStats] = useState<boolean>(true);
 
-  /* ─ Leaderboard data ─ */
-  const [scores, setScores]                         = useState<TeacherScore[]>([]);
-  const [loadingScores, setLoadingScores]           = useState<boolean>(false);
-  const [generatingScores, setGeneratingScores]     = useState<boolean>(false);
-  const [leaderboardMonth, setLeaderboardMonth]     = useState<string>(
+  const [divisionStats, setDivisionStats] = useState<any[]>([]);
+  const [loadingPerformance, setLoadingPerformance] = useState<boolean>(true);
+
+  const [leaderboardItems, setLeaderboardItems] = useState<any[]>([]);
+  const [loadingLeaderboard, setLoadingLeaderboard] = useState<boolean>(true);
+
+  const [directoryItems, setDirectoryItems] = useState<any[]>([]);
+  const [directoryCounts, setDirectoryCounts] = useState<Record<string, number>>({ all: 0, tk: 0, sd: 0, smp: 0, sma: 0 });
+  const [loadingDirectory, setLoadingDirectory] = useState<boolean>(true);
+
+  const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
+  const [generatingScores, setGeneratingScores] = useState<boolean>(false);
+
+  /* ─ Leaderboard data filters ─ */
+  const [leaderboardMonth, setLeaderboardMonth] = useState<string>(
     String(now.getMonth() + 1).padStart(2, "0")
   );
-  const [leaderboardYear, setLeaderboardYear]       = useState<number>(now.getFullYear());
+  const [leaderboardYear, setLeaderboardYear] = useState<number>(now.getFullYear());
   const [leaderboardDivision, setLeaderboardDivision] = useState<string>("all");
-  const [leaderboardSort, setLeaderboardSort]       = useState<LeaderboardSortType>("score_desc");
+  const [leaderboardSort, setLeaderboardSort] = useState<LeaderboardSortType>("score_desc");
 
-  /* ─ UI state ─ */
-  const [divisionTab, setDivisionTab]   = useState<DivisionKey>("all");
+  /* ─ Directory data filters (elevated) ─ */
+  const [divisionTab, setDivisionTab] = useState<DivisionKey>("all");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+
+  /* ─ UI and Drawer state ─ */
   const [selectedTeacher, setSelectedTeacher] = useState<UserProfile | null>(null);
+  const [selectedTeacherProfile, setSelectedTeacherProfile] = useState<{
+    user: UserProfile;
+    attendance: AttendanceRecord | null;
+    score: TeacherScore | null;
+  } | null>(null);
+  const [loadingProfile, setLoadingProfile] = useState<boolean>(false);
 
   /* ─ Modal states ─ */
   const [editModal, setEditModal] = useState<{
@@ -94,71 +112,117 @@ export default function AdminDashboardPage() {
 
   // ── Data loaders ────────────────────────────────────────────────────────────
 
-  const loadAttendance = useCallback(async () => {
-    setLoading(true);
+  const loadStats = useCallback(async () => {
+    setLoadingStats(true);
     try {
-      const [activeTeachers, recs] = await Promise.all([
-        api.getTeachers(),
-        api.getDailyAttendance(selectedDate, true),
-      ]);
-      setTeachers(activeTeachers);
-      setRecords(recs);
+      const data = await api.getAdminDashboardSummary(selectedDate);
+      setStats(data);
       setLastRefresh(new Date());
     } catch (e) {
-      console.error("Gagal memuat data absensi:", e);
+      console.error("Gagal memuat stats dashboard:", e);
     } finally {
-      setLoading(false);
+      setLoadingStats(false);
     }
   }, [selectedDate]);
 
-  const loadScores = useCallback(async () => {
-    setLoadingScores(true);
+  const loadDivisionPerformance = useCallback(async () => {
+    setLoadingPerformance(true);
     try {
-      const data = await api.getTeacherScores(leaderboardMonth, leaderboardYear);
-      setScores(Array.isArray(data) ? data : []);
-    } catch {
-      setScores([]);
+      const [yearStr, monthStr] = selectedDate.split("-");
+      const data = await api.getAdminDivisionPerformance(selectedDate, monthStr, parseInt(yearStr));
+      setDivisionStats(data || []);
+    } catch (e) {
+      console.error("Gagal memuat performa divisi:", e);
     } finally {
-      setLoadingScores(false);
+      setLoadingPerformance(false);
     }
-  }, [leaderboardMonth, leaderboardYear]);
+  }, [selectedDate]);
 
-  useEffect(() => { loadAttendance(); }, [loadAttendance]);
-  useEffect(() => { loadScores();    }, [loadScores]);
+  const loadLeaderboard = useCallback(async () => {
+    setLoadingLeaderboard(true);
+    try {
+      const data = await api.getAdminLeaderboard(leaderboardMonth, leaderboardYear, leaderboardDivision, leaderboardSort);
+      setLeaderboardItems(data || []);
+    } catch (e) {
+      console.error("Gagal memuat leaderboard:", e);
+      setLeaderboardItems([]);
+    } finally {
+      setLoadingLeaderboard(false);
+    }
+  }, [leaderboardMonth, leaderboardYear, leaderboardDivision, leaderboardSort]);
+
+  const loadDirectory = useCallback(async () => {
+    setLoadingDirectory(true);
+    try {
+      const data = await api.getAdminTeacherDirectory(selectedDate, divisionTab, statusFilter, searchQuery);
+      setDirectoryItems(data.items || []);
+      setDirectoryCounts(data.divisionCounts || { all: 0, tk: 0, sd: 0, smp: 0, sma: 0 });
+    } catch (e) {
+      console.error("Gagal memuat direktori:", e);
+      setDirectoryItems([]);
+    } finally {
+      setLoadingDirectory(false);
+    }
+  }, [selectedDate, divisionTab, statusFilter, searchQuery]);
+
+  const refreshAll = useCallback(async () => {
+    await Promise.all([
+      loadStats(),
+      loadDivisionPerformance(),
+      loadLeaderboard(),
+      loadDirectory()
+    ]);
+  }, [loadStats, loadDivisionPerformance, loadLeaderboard, loadDirectory]);
+
+  useEffect(() => {
+    loadStats();
+    loadDivisionPerformance();
+  }, [loadStats, loadDivisionPerformance]);
+
+  useEffect(() => {
+    loadLeaderboard();
+  }, [loadLeaderboard]);
+
+  useEffect(() => {
+    loadDirectory();
+  }, [loadDirectory]);
 
   // Auto-refresh every 60 seconds
   useEffect(() => {
-    const id = setInterval(() => { loadAttendance(); }, 60_000);
+    const id = setInterval(() => { refreshAll(); }, 60_000);
     return () => clearInterval(id);
-  }, [loadAttendance]);
+  }, [refreshAll]);
 
   // Focus auto-refresh for instant updates
   useEffect(() => {
-    const handleFocus = () => {
-      loadAttendance();
-      loadScores();
-    };
+    const handleFocus = () => { refreshAll(); };
     window.addEventListener("focus", handleFocus);
     return () => window.removeEventListener("focus", handleFocus);
-  }, [loadAttendance, loadScores]);
-
-  // ── Computed values ──────────────────────────────────────────────────────────
-
-  const dailyStats = useMemo(() => {
-    return computeDailyStats(teachers, records);
-  }, [teachers, records]);
-
-  const divisionStats = useMemo(() => {
-    return computeDivisionStats(teachers, records, scores);
-  }, [teachers, records, scores]);
+  }, [refreshAll]);
 
   // ── Helpers ──────────────────────────────────────────────────────────────────
 
-  const recFor = (uid: string) => records.find(r => r.uid === uid);
-  const scoreFor = (uid: string) => scores.find(s => s.uid === uid);
+  const handleSelectTeacher = async (teacher: UserProfile) => {
+    setSelectedTeacher(teacher);
+    setLoadingProfile(true);
+    try {
+      const data = await api.getAdminTeacherProfile(teacher.uid);
+      setSelectedTeacherProfile(data);
+    } catch (e) {
+      console.error("Gagal memuat profil guru:", e);
+      setSelectedTeacherProfile({
+        user: teacher,
+        attendance: null,
+        score: null
+      });
+    } finally {
+      setLoadingProfile(false);
+    }
+  };
 
   const openEdit = (teacher: UserProfile, rec?: AttendanceRecord) => {
     setSelectedTeacher(null);
+    setSelectedTeacherProfile(null);
     setEditModal({
       show: true,
       recordId: rec?.id || `${teacher.uid}_${selectedDate}`,
@@ -186,9 +250,7 @@ export default function AdminDashboardPage() {
         notes: editModal.notes || undefined,
       });
       setEditModal(null);
-      await loadAttendance();
-      // Refetch scores immediately to maintain sync
-      await loadScores();
+      await refreshAll();
     } catch {
       setAlertModal({ show: true, title: "Gagal", message: "Gagal menyimpan perubahan status absensi." });
     } finally {
@@ -200,7 +262,7 @@ export default function AdminDashboardPage() {
     setGeneratingScores(true);
     try {
       await api.generateScores(leaderboardMonth, leaderboardYear);
-      await loadScores();
+      await refreshAll();
     } catch {
       setAlertModal({ show: true, title: "Gagal", message: "Gagal menghitung skor kinerja guru." });
     } finally {
@@ -217,15 +279,19 @@ export default function AdminDashboardPage() {
   };
 
   const exportCSV = () => {
-    const rows: CSVExportRow[] = teachers.map(t => {
-      const r = recFor(t.uid);
+    const rows: CSVExportRow[] = directoryItems.map(({ teacher, attendance: r }) => {
+      const statusLbl = r?.status === "tepat_waktu" ? "Tepat Waktu" :
+                        r?.status === "terlambat" ? "Terlambat" :
+                        r?.status === "izin" ? "Izin" :
+                        r?.status === "sakit" ? "Sakit" :
+                        r?.status === "tidak_hadir" ? "Tidak Hadir" : "Belum Absen";
       return {
-        namaGuru:     t.full_name,
-        email:        t.email,
+        namaGuru:     teacher.full_name,
+        email:        teacher.email,
         tanggal:      selectedDate,
         jamMasuk:     r?.check_in_time  || "-",
         jamKeluar:    r?.check_out_time || "-",
-        status:       statusLabel(r),
+        status:       statusLbl,
         wajah:        r?.face_verified_in ? "Terverifikasi" : "-",
         lokasi:       r?.is_within_area  ? "Valid" : "-",
         catatanAdmin: r?.notes || "",
@@ -304,10 +370,10 @@ export default function AdminDashboardPage() {
                 onChange={e => setSelectedDate(e.target.value)}
                 className="text-xs font-bold text-slate-700 focus:outline-none bg-transparent cursor-pointer" />
             </div>
-            <button onClick={() => loadAttendance()} disabled={loading}
+            <button onClick={() => refreshAll()} disabled={loadingStats || loadingPerformance || loadingLeaderboard || loadingDirectory}
               className="p-2.5 bg-white rounded-xl shadow-sm border border-slate-100 hover:bg-slate-50 text-primary-navy transition-all cursor-pointer disabled:opacity-50 hover:border-slate-200"
               title="Refresh">
-              <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin text-slate-400" : ""}`} />
+              <RefreshCw className={`w-4 h-4 ${(loadingStats || loadingPerformance || loadingLeaderboard || loadingDirectory) ? "animate-spin text-slate-400" : ""}`} />
             </button>
             <button onClick={exportCSV}
               className="flex items-center gap-1.5 py-2.5 px-4 bg-primary-navy text-white text-xs font-bold rounded-xl shadow-sm cursor-pointer hover:bg-primary-navy/90 transition-all hover:scale-[1.02] active:scale-[0.98]">
@@ -317,12 +383,11 @@ export default function AdminDashboardPage() {
         </div>
 
         {/* 1. Live Attendance Summary Today */}
-        <LiveAttendanceSummary stats={dailyStats} lastRefresh={lastRefresh} />
+        <LiveAttendanceSummary stats={stats} lastRefresh={lastRefresh} onRefresh={refreshAll} isLoading={loadingStats} />
 
         {/* 2. Leaderboard Skor Kinerja Guru */}
         <PerformanceLeaderboard
-          scores={scores}
-          teachers={teachers}
+          items={leaderboardItems}
           selectedMonth={leaderboardMonth}
           selectedYear={leaderboardYear}
           selectedDivision={leaderboardDivision}
@@ -333,7 +398,8 @@ export default function AdminDashboardPage() {
           onChangeSort={setLeaderboardSort}
           onUpdateScores={generateScores}
           isUpdating={generatingScores}
-          onSelectTeacher={setSelectedTeacher}
+          onSelectTeacher={handleSelectTeacher}
+          isLoading={loadingLeaderboard}
         />
 
         {/* 3. Division-based Attendance Performance Cards */}
@@ -341,19 +407,23 @@ export default function AdminDashboardPage() {
           divisionStats={divisionStats}
           activeDivision={divisionTab}
           onSelectDivision={handleSelectDivisionCard}
+          isLoading={loadingPerformance}
         />
 
         {/* 4. Teacher Directory Section (Interactive tabs, table & card view) */}
         <div id="teacher-directory-section">
           <TeacherDirectory
-            teachers={teachers}
-            records={records}
-            scores={scores}
+            directoryItems={directoryItems}
             activeDivision={divisionTab}
             onSelectDivision={(div) => setDivisionTab(div as DivisionKey)}
-            onSelectTeacher={setSelectedTeacher}
+            onSelectTeacher={handleSelectTeacher}
             onOpenEditStatus={openEdit}
-            isLoading={loading}
+            isLoading={loadingDirectory}
+            searchQuery={searchQuery}
+            onChangeSearch={setSearchQuery}
+            statusFilter={statusFilter}
+            onChangeStatus={setStatusFilter}
+            divisionCounts={directoryCounts}
           />
         </div>
 
@@ -362,13 +432,16 @@ export default function AdminDashboardPage() {
       {/* ════════════ TEACHER PROFILE DRAWER ════════════ */}
       {selectedTeacher && (
         <TeacherProfileDrawer
-          teacher={selectedTeacher}
-          attendance={recFor(selectedTeacher.uid)}
-          score={scoreFor(selectedTeacher.uid)}
-          onClose={() => setSelectedTeacher(null)}
+          teacher={selectedTeacherProfile?.user || selectedTeacher}
+          attendance={selectedTeacherProfile?.attendance || undefined}
+          score={selectedTeacherProfile?.score || undefined}
+          onClose={() => {
+            setSelectedTeacher(null);
+            setSelectedTeacherProfile(null);
+          }}
           onEditAttendance={() => {
-            const rec = recFor(selectedTeacher.uid);
-            openEdit(selectedTeacher, rec);
+            const rec = selectedTeacherProfile?.attendance || undefined;
+            openEdit(selectedTeacherProfile?.user || selectedTeacher, rec);
           }}
         />
       )}

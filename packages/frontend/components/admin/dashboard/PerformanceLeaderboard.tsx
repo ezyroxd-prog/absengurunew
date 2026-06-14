@@ -7,8 +7,7 @@ import { LeaderboardItem, LeaderboardSortType, sortLeaderboard } from "../../../
 import { Trophy, TrendingUp, Loader2, Award, ArrowUpRight } from "lucide-react";
 
 interface PerformanceLeaderboardProps {
-  scores: TeacherScore[];
-  teachers: UserProfile[];
+  items: Array<{ sc: TeacherScore; t: UserProfile }>;
   selectedMonth: string;
   selectedYear: number;
   selectedDivision: string;
@@ -20,6 +19,7 @@ interface PerformanceLeaderboardProps {
   onUpdateScores: () => void;
   isUpdating: boolean;
   onSelectTeacher: (t: UserProfile) => void;
+  isLoading: boolean;
 }
 
 const MONTHS = [
@@ -30,8 +30,7 @@ const MONTHS = [
 ];
 
 export const PerformanceLeaderboard: React.FC<PerformanceLeaderboardProps> = ({
-  scores,
-  teachers,
+  items,
   selectedMonth,
   selectedYear,
   selectedDivision,
@@ -43,19 +42,11 @@ export const PerformanceLeaderboard: React.FC<PerformanceLeaderboardProps> = ({
   onUpdateScores,
   isUpdating,
   onSelectTeacher,
+  isLoading,
 }) => {
 
   // Map scores to leaderboard items
-  const leaderboardItems: LeaderboardItem[] = React.useMemo(() => {
-    return scores
-      .map(sc => ({ sc, t: teachers.find(t => t.uid === sc.uid) }))
-      .filter(x => x.t && (selectedDivision === "all" || x.t?.division === selectedDivision));
-  }, [scores, teachers, selectedDivision]);
-
-  // Sort according to selection
-  const sortedItems = React.useMemo(() => {
-    return sortLeaderboard(leaderboardItems, selectedSort);
-  }, [leaderboardItems, selectedSort]);
+  const sortedItems = items || [];
 
   // Split into Top 3 and Rest
   const topThree = sortedItems.slice(0, 3);
@@ -168,7 +159,12 @@ export const PerformanceLeaderboard: React.FC<PerformanceLeaderboardProps> = ({
       </div>
 
       {/* Leaderboard content */}
-      {sortedItems.length === 0 ? (
+      {isLoading ? (
+        <div className="py-16 text-center">
+          <Loader2 className="w-8 h-8 animate-spin text-primary-navy mx-auto mb-2" />
+          <span className="text-xs text-slate-400 font-semibold font-sans">Memuat leaderboard...</span>
+        </div>
+      ) : sortedItems.length === 0 ? (
         <div className="py-12 text-center border border-dashed border-slate-200 rounded-2xl">
           <Trophy className="w-12 h-12 text-slate-200 mx-auto mb-3" />
           <h4 className="text-sm font-bold text-primary-navy">Belum Ada Skor Kinerja</h4>

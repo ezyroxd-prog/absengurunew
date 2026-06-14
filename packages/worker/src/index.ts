@@ -938,6 +938,444 @@ app.post('/api/rekap/generate-scores', authMiddleware, async (c) => {
   return c.json({ success: true });
 });
 
+// Admin Dashboard endpoints (D1 queries)
+app.get('/api/admin/dashboard-summary', authMiddleware, async (c) => {
+  const queryDate = c.req.query('date') || getJakartaDateTime().dateStr;
+  const division = c.req.query('division') || 'all';
+
+  // Fetch active, non-deleted teachers (role = 'guru')
+  let teachersQuery = "SELECT uid, division FROM users WHERE role = 'guru' AND is_active = 1 AND (is_deleted = 0 OR is_deleted IS NULL)";
+  let teachersParams: any[] = [];
+  if (division !== 'all') {
+    teachersQuery += " AND division = ?";
+    teachersParams.push(division);
+  }
+  const { results: teachers } = await c.env.DB.prepare(teachersQuery).bind(...teachersParams).all();
+
+  // Fetch attendance for these teachers on the selected date
+  let attendanceQuery = "SELECT uid, status, check_in_time, modified_by_admin FROM attendance WHERE date = ?";
+  let attendanceParams: any[] = [queryDate];
+  if (division !== 'all') {
+    attendanceQuery += " AND division = ?";
+    attendanceParams.push(division);
+  }
+  const { results: attendance } = await c.env.DB.prepare(attendanceQuery).bind(...attendanceParams).all();
+
+  const { dateStr: todayStr, timeStr: timeNowStr } = getJakartaDateTime();
+  const isPast = queryDate < todayStr;
+  const isToday = queryDate === todayStr;
+  const isAfterCutoff = timeNowStr > '09:00';
+
+  let tepat = 0;
+  let terlambat = 0;
+  let izin = 0;
+  let sakit = 0;
+  let alpha = 0;
+  let belum = 0;
+
+  teachers.forEach((t: any) => {
+    const record = attendance.find((r: any) => r.uid === t.uid);
+    if (record) {
+      if (record.status === 'tepat_waktu') tepat++;
+      else if (record.status === 'terlambat') terlambat++;
+      else if (record.status === 'izin') izin++;
+      else if (record.status === 'sakit') sakit++;
+      else if (record.status === 'tidak_hadir') alpha++;
+    } else {
+      if (isPast || (isToday && isAfterCutoff)) {
+        alpha++;
+      } else {
+        belum++;
+      }
+    }
+  });
+
+  return c.json({
+    total: teachers.length,
+    sudahMasuk: tepat + terlambat,
+    tepat,
+    terlambat,
+    belum,
+    izin,
+    sakit,
+    alpha
+  });
+});
+
+app.get('/api/admin/division-performance', authMiddleware, async (c) => {
+  const queryDate = c.req.query('date') || getJakartaDateTime().dateStr;
+  const month = c.req.query('month') || getJakartaDateTime().month;
+  const yearStr = c.req.query('year') || String(getJakartaDateTime().year);
+  const year = parseInt(yearStr);
+
+  const divisions = [
+    { key: 'tk', label: 'TK', icon: '🧸' },
+    { key: 'sd', label: 'SD', icon: '📚' },
+    { key: 'smp', label: 'SMP', icon: '🔬' },
+    { key: 'sma', label: 'SMA', icon: '🎓' }
+  ];
+
+  // Fetch all active, non-deleted teachers
+  const { results: teachers } = await c.env.DB.prepare(
+    "SELECT uid, division FROM users WHERE role = 'guru' AND is_active = 1 AND (is_deleted = 0 OR is_deleted IS NULL)"
+  ).all();
+
+  // Fetch all attendance records for queryDate
+  const { results: attendance } = await c.env.DB.prepare(
+    "SELECT uid, division, status FROM attendance WHERE date = ?"
+  ).bind(queryDate).all();
+
+  // Fetch average scores grouped by division
+  const { results: scores } = await c.env.DB.prepare(
+    "SELECT division, AVG(score) as avg_score FROM teacher_scores WHERE month = ? AND year = ? GROUP BY division"
+  ).bind(month, year).all();
+
+  const { dateStr: todayStr, timeStr: timeNowStr } = getJakartaDateTime();
+  const isPast = queryDate < todayStr;
+  const isToday = queryDate === todayStr;
+  const isAfterCutoff = timeNowStr > '09:00';
+
+  const divisionStats = divisions.map(div => {
+    const divTeachers = teachers.filter((t: any) => t.division === div.key);
+    const divAttendance = attendance.filter((r: any) => r.division === div.key);
+
+    let presentToday = 0;
+    let lateToday = 0;
+    let izinToday = 0;
+    let sakitToday = 0;
+    let notCheckedInToday = 0;
+
+    divTeachers.forEach((t: any) => {
+      const record = divAttendance.find((r: any) => r.uid === t.uid);
+      if (record) {
+        if (record.status === 'tepat_waktu') presentToday++;
+        else if (record.status === 'terlambat') {
+          presentToday++;
+          lateToday++;
+        }
+        else if (record.status === 'izin') izinToday++;
+        else if (record.status === 'sakit') sakitToday++;
+        else if (record.status === 'tidak_hadir') notCheckedInToday++;
+      } else {
+        if (isPast || (isToday && isAfterCutoff)) {
+          notCheckedInToday++;
+        } else {
+          notCheckedInToday++;
+        }
+      }
+    });
+
+    const scoreRow = scores.find((s: any) => s.division === div.key);
+    const averageScore = scoreRow?.avg_score ? Math.round(Number(scoreRow.avg_score)) : 0;
+
+    const attendanceRate = divTeachers.length > 0 ? Math.round((presentToday / divTeachers.length) * 100) : 0;
+
+    return {
+      key: div.key,
+      label: div.label,
+      icon: div.icon,
+      totalTeachers: divTeachers.length,
+      presentToday,
+      lateToday,
+      notCheckedInToday,
+      izinToday,
+      sakitToday,
+      averageScore,
+      attendanceRate
+    };
+  });
+
+  return c.json(divisionStats);
+});
+
+app.get('/api/admin/leaderboard', authMiddleware, async (c) => {
+  const month = c.req.query('month') || getJakartaDateTime().month;
+  const yearStr = c.req.query('year') || String(getJakartaDateTime().year);
+  const year = parseInt(yearStr);
+  const division = c.req.query('division') || 'all';
+  const sort = c.req.query('sort') || 'score_desc';
+
+  let sql = `
+    SELECT 
+      ts.*, 
+      u.uid as user_uid, u.full_name as user_full_name, u.email as user_email, u.phone as user_phone, 
+      u.is_active as user_is_active, u.photo_url as user_photo_url, u.division as user_division, 
+      u.division_label as user_division_label
+    FROM teacher_scores ts
+    JOIN users u ON ts.uid = u.uid
+    WHERE ts.month = ? AND ts.year = ? AND u.role = 'guru' AND (u.is_deleted = 0 OR u.is_deleted IS NULL)
+  `;
+  const params: any[] = [month, year];
+
+  if (division !== 'all') {
+    sql += " AND u.division = ?";
+    params.push(division);
+  }
+
+  // Determine sorting based on request query params
+  let orderBy = "ts.score DESC, ts.total_tepat_waktu DESC, ts.total_terlambat ASC, ts.total_tidak_hadir ASC, u.full_name ASC";
+  if (sort === 'tepat_waktu_desc') {
+    orderBy = "ts.total_tepat_waktu DESC, ts.score DESC, ts.total_terlambat ASC, ts.total_tidak_hadir ASC, u.full_name ASC";
+  } else if (sort === 'hadir_desc') {
+    orderBy = "(ts.total_tepat_waktu + ts.total_terlambat) DESC, ts.score DESC, u.full_name ASC";
+  } else if (sort === 'terlambat_desc') {
+    orderBy = "ts.total_terlambat DESC, ts.score ASC, ts.total_tidak_hadir DESC, u.full_name ASC";
+  } else if (sort === 'tidak_hadir_desc') {
+    orderBy = "ts.total_tidak_hadir DESC, ts.score ASC, ts.total_terlambat DESC, u.full_name ASC";
+  }
+
+  sql += ` ORDER BY ${orderBy}`;
+
+  const { results } = await c.env.DB.prepare(sql).bind(...params).all();
+
+  // Map to matching LeaderboardItem format expected by the frontend: { sc: TeacherScore, t: UserProfile }
+  const formatted = results.map((row: any) => ({
+    sc: {
+      id: row.id,
+      uid: row.uid,
+      full_name: row.full_name,
+      division: row.division,
+      division_label: row.division_label,
+      month: row.month,
+      year: row.year,
+      total_work_days: row.total_work_days,
+      total_tepat_waktu: row.total_tepat_waktu,
+      total_terlambat: row.total_terlambat,
+      total_tidak_hadir: row.total_tidak_hadir,
+      total_izin: row.total_izin,
+      total_sakit: row.total_sakit,
+      total_check_out_missing: row.total_check_out_missing,
+      attendance_percentage: row.attendance_percentage,
+      punctuality_percentage: row.punctuality_percentage,
+      score: row.score,
+      predicate: row.predicate,
+      notes: row.notes,
+      generated_at: row.generated_at,
+      updated_at: row.updated_at
+    },
+    t: {
+      uid: row.user_uid,
+      full_name: row.user_full_name,
+      email: row.user_email,
+      phone: row.user_phone,
+      is_active: row.user_is_active === 1,
+      photo_url: row.user_photo_url,
+      division: row.user_division,
+      division_label: row.user_division_label,
+      role: 'guru'
+    }
+  }));
+
+  return c.json(formatted);
+});
+
+app.get('/api/admin/teacher-directory', authMiddleware, async (c) => {
+  const date = c.req.query('date') || getJakartaDateTime().dateStr;
+  const division = c.req.query('division') || 'all';
+  const status = c.req.query('status') || 'all';
+  const search = c.req.query('search') || '';
+
+  const [yearStr, monthStr] = date.split('-');
+  const year = parseInt(yearStr);
+
+  // First, fetch all active non-deleted teachers for badge counts (unfiltered by search/status)
+  const { results: allTeachers } = await c.env.DB.prepare(
+    "SELECT uid, division FROM users WHERE role = 'guru' AND is_active = 1 AND (is_deleted = 0 OR is_deleted IS NULL)"
+  ).all();
+
+  const divisionCounts = {
+    all: allTeachers.length,
+    tk: allTeachers.filter((t: any) => t.division === 'tk').length,
+    sd: allTeachers.filter((t: any) => t.division === 'sd').length,
+    smp: allTeachers.filter((t: any) => t.division === 'smp').length,
+    sma: allTeachers.filter((t: any) => t.division === 'sma').length
+  };
+
+  // Build filtered sql query
+  let sql = `
+    SELECT 
+      u.uid, u.full_name, u.email, u.phone, u.photo_url, u.division, u.division_label, u.is_active, u.created_at, u.updated_at,
+      a.id as att_id, a.date as att_date, a.division as att_division, a.location_name as att_location_name,
+      a.check_in_time as att_check_in_time, a.check_out_time as att_check_out_time, 
+      a.lat_in as att_lat_in, a.lng_in as att_lng_in, a.lat_out as att_lat_out, a.lng_out as att_lng_out,
+      a.face_verified_in as att_face_verified_in, a.face_verified_out as att_face_verified_out,
+      a.is_within_area as att_is_within_area, a.status as att_status, a.notes as att_notes,
+      a.modified_by_admin as att_modified_by_admin, a.modified_at as att_modified_at,
+      ts.id as ts_id, ts.score as ts_score, ts.predicate as ts_predicate, ts.total_tepat_waktu as ts_total_tepat_waktu,
+      ts.total_terlambat as ts_total_terlambat, ts.total_tidak_hadir as ts_total_tidak_hadir,
+      ts.total_izin as ts_total_izin, ts.total_sakit as ts_total_sakit
+    FROM users u
+    LEFT JOIN attendance a ON u.uid = a.uid AND a.date = ?
+    LEFT JOIN teacher_scores ts ON u.uid = ts.uid AND ts.month = ? AND ts.year = ?
+    WHERE u.role = 'guru' AND (u.is_deleted = 0 OR u.is_deleted IS NULL)
+  `;
+  const params: any[] = [date, monthStr, year];
+
+  if (division !== 'all') {
+    sql += " AND u.division = ?";
+    params.push(division);
+  }
+
+  if (search.trim()) {
+    sql += " AND LOWER(u.full_name) LIKE ?";
+    params.push(`%${search.toLowerCase().trim()}%`);
+  }
+
+  sql += " ORDER BY u.full_name ASC";
+
+  const { results } = await c.env.DB.prepare(sql).bind(...params).all();
+
+  const { dateStr: todayStr, timeStr: timeNowStr } = getJakartaDateTime();
+  const isPast = date < todayStr;
+  const isToday = date === todayStr;
+  const isAfterCutoff = timeNowStr > '09:00';
+
+  const mapped = results.map((row: any) => {
+    let attendance = null;
+    let computedStatus = 'belum_absen';
+
+    if (row.att_id) {
+      attendance = {
+        id: row.att_id,
+        uid: row.uid,
+        date: row.att_date,
+        division: row.att_division,
+        location_name: row.att_location_name,
+        check_in_time: row.att_check_in_time,
+        check_out_time: row.att_check_out_time,
+        lat_in: row.att_lat_in,
+        lng_in: row.att_lng_in,
+        lat_out: row.att_lat_out,
+        lng_out: row.att_lng_out,
+        face_verified_in: row.att_face_verified_in === 1,
+        face_verified_out: row.att_face_verified_out === 1,
+        is_within_area: row.att_is_within_area === 1,
+        status: row.att_status,
+        notes: row.att_notes,
+        modified_by_admin: row.att_modified_by_admin === 1,
+        modified_at: row.att_modified_at,
+        created_at: row.att_date + "T00:00:00Z",
+        updated_at: row.att_date + "T00:00:00Z"
+      };
+      computedStatus = row.att_status;
+    } else {
+      if (row.is_active === 0) {
+        computedStatus = 'nonaktif';
+      } else if (isPast || (isToday && isAfterCutoff)) {
+        computedStatus = 'tidak_hadir';
+      } else {
+        computedStatus = 'belum_absen';
+      }
+    }
+
+    let score = null;
+    if (row.ts_id) {
+      score = {
+        id: row.ts_id,
+        uid: row.uid,
+        full_name: row.full_name,
+        division: row.division,
+        division_label: row.division_label,
+        month: monthStr,
+        year: year,
+        total_work_days: 20,
+        total_tepat_waktu: row.ts_total_tepat_waktu,
+        total_terlambat: row.ts_total_terlambat,
+        total_tidak_hadir: row.ts_total_tidak_hadir,
+        total_izin: row.ts_total_izin,
+        total_sakit: row.ts_total_sakit,
+        total_check_out_missing: 0,
+        attendance_percentage: 0,
+        punctuality_percentage: 0,
+        score: row.ts_score,
+        predicate: row.ts_predicate,
+        generated_at: "",
+        updated_at: ""
+      };
+    }
+
+    return {
+      teacher: {
+        uid: row.uid,
+        full_name: row.full_name,
+        email: row.email,
+        phone: row.phone,
+        is_active: row.is_active === 1,
+        photo_url: row.photo_url,
+        division: row.division,
+        division_label: row.division_label,
+        role: 'guru',
+        created_at: row.created_at,
+        updated_at: row.updated_at
+      },
+      attendance,
+      score,
+      computedStatus
+    };
+  });
+
+  // Filter by status if specified and not 'all'
+  let filtered = mapped;
+  if (status !== 'all') {
+    filtered = mapped.filter((item: any) => item.computedStatus === status);
+  }
+
+  return c.json({
+    items: filtered,
+    divisionCounts
+  });
+});
+
+app.get('/api/admin/teacher-profile/:uid', authMiddleware, async (c) => {
+  const uid = c.req.param('uid');
+  const { dateStr, month, year } = getJakartaDateTime();
+
+  const user = await c.env.DB.prepare(
+    "SELECT * FROM users WHERE uid = ? AND role = 'guru' AND (is_deleted = 0 OR is_deleted IS NULL)"
+  ).bind(uid).first() as any;
+
+  if (!user) {
+    return c.json({ error: 'Guru tidak ditemukan' }, 404);
+  }
+
+  const attendance = await c.env.DB.prepare(
+    "SELECT * FROM attendance WHERE uid = ? AND date = ?"
+  ).bind(uid, dateStr).first();
+
+  const score = await c.env.DB.prepare(
+    "SELECT * FROM teacher_scores WHERE uid = ? AND month = ? AND year = ?"
+  ).bind(uid, month, year).first();
+
+  let formattedUser = {
+    uid: user.uid,
+    full_name: user.full_name,
+    email: user.email,
+    phone: user.phone,
+    is_active: user.is_active === 1,
+    photo_url: user.photo_url,
+    division: user.division,
+    division_label: user.division_label,
+    division_location_name: user.division_location_name,
+    created_at: user.created_at,
+    updated_at: user.updated_at
+  };
+
+  return c.json({
+    user: formattedUser,
+    attendance: attendance || null,
+    score: score || null
+  });
+});
+
+app.get('/api/admin/teacher-score-history/:uid', authMiddleware, async (c) => {
+  const uid = c.req.param('uid');
+  const { results } = await c.env.DB.prepare(
+    "SELECT * FROM teacher_scores WHERE uid = ? ORDER BY year DESC, month DESC"
+  ).bind(uid).all();
+
+  return c.json(results || []);
+});
+
 // File Upload (Base64 data URL fallback)
 app.post('/api/upload', authMiddleware, async (c) => {
   const formData = await c.req.formData();

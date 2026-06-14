@@ -5,12 +5,14 @@ interface DivisionPerformanceCardsProps {
   divisionStats: DivisionStats[];
   activeDivision: string;
   onSelectDivision: (key: string) => void;
+  isLoading?: boolean;
 }
 
 export const DivisionPerformanceCards: React.FC<DivisionPerformanceCardsProps> = ({
   divisionStats,
   activeDivision,
   onSelectDivision,
+  isLoading,
 }) => {
   const divisionColors: Record<string, { bg: string; border: string; text: string; barBg: string; activeRing: string }> = {
     tk: {
@@ -56,7 +58,21 @@ export const DivisionPerformanceCards: React.FC<DivisionPerformanceCardsProps> =
 
       {/* Horizontal Scroll on Mobile, 4-col Grid on Desktop */}
       <div className="flex gap-4 overflow-x-auto pb-2 -mx-4 px-4 md:mx-0 md:px-0 md:grid md:grid-cols-4 scrollbar-none">
-        {divisionStats.map(d => {
+        {isLoading ? (
+          Array.from({ length: 4 }).map((_, idx) => (
+            <div key={idx} className="flex-shrink-0 w-72 md:w-auto bg-white border border-slate-100 rounded-3xl p-5 shadow-sm min-h-[180px] animate-pulse relative overflow-hidden">
+              <div className="absolute top-0 inset-x-0 h-1.5 bg-slate-200" />
+              <div className="h-4 bg-slate-200 rounded w-1/2 mb-4" />
+              <div className="space-y-2 mb-4">
+                <div className="h-3 bg-slate-100 rounded w-3/4" />
+                <div className="h-3 bg-slate-100 rounded w-2/3" />
+                <div className="h-3 bg-slate-100 rounded w-1/2" />
+              </div>
+              <div className="h-2 bg-slate-100 rounded w-full" />
+            </div>
+          ))
+        ) : (
+          divisionStats.map(d => {
           const style = divisionColors[d.key];
           const isActive = activeDivision === d.key;
           const totalAbsent = d.notCheckedInToday;
@@ -124,7 +140,8 @@ export const DivisionPerformanceCards: React.FC<DivisionPerformanceCardsProps> =
               </div>
             </div>
           );
-        })}
+        })
+        )}
       </div>
     </section>
   );

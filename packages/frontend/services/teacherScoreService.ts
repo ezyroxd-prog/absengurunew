@@ -4,7 +4,7 @@ import { TeacherScore } from "../types";
 export async function getTeacherScoreHistory(uid: string): Promise<TeacherScore[]> {
   if (!uid) return [];
   
-  const scores = await api.getTeacherScores(undefined, undefined, uid);
+  const scores = await api.getAdminTeacherScoreHistory(uid);
   const scoresArray: TeacherScore[] = Array.isArray(scores) ? scores : [];
 
   scoresArray.sort((a, b) => {
