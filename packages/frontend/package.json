@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "html2canvas": "^1.4.1",
+    "html2canvas-pro": "^2.0.4",
     "jspdf": "^4.2.1",
     "lucide-react": "^1.17.0",
     "motion": "^12.40.0",
