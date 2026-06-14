@@ -121,7 +121,7 @@ export default function ReportPreviewModal({ show, onClose, initialFormat = "pdf
 
     try {
       if (filters.format === "pdf") {
-        await exportPdf("pdf-report-canvas", filename);
+        await exportPdf(reportData, signerName, signerTitle, filename);
       } else if (filters.format === "excel") {
         exportExcel(reportData, filename);
       } else if (filters.format === "csv") {
