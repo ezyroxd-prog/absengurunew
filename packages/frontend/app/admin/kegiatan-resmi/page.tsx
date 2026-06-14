@@ -8,7 +8,7 @@ import { SchoolLogo } from "../../../components/SchoolLogo";
 import {
   Calendar, Plus, Edit3, Trash2, MapPin, Users,
   Check, X, Loader2, ArrowLeft, Info, Settings,
-  AlertCircle, ShieldAlert
+  AlertCircle, ShieldAlert, Shield, ClipboardList, BarChart, LogOut
 } from "lucide-react";
 import { UserProfile } from "../../../types";
 
@@ -226,9 +226,32 @@ export default function KegiatanResmiPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <button onClick={() => router.push("/admin/dashboard")}
-            className="text-white/80 hover:text-white hover:bg-white/5 px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all text-xs font-bold uppercase tracking-wider">
-            <ArrowLeft className="w-3.5 h-3.5 text-gold-accent" /> Kembali ke Dashboard
+          <div className="hidden md:flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest">
+            <button onClick={() => router.push("/admin/dashboard")}
+              className="text-white/80 hover:text-white hover:bg-white/5 px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all">
+              <ClipboardList className="w-3.5 h-3.5 text-white/60" /> Dashboard
+            </button>
+            <button onClick={() => router.push("/admin/rekap")}
+              className="text-white/80 hover:text-white hover:bg-white/5 px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all">
+              <BarChart className="w-3.5 h-3.5 text-white/60" /> Rekap
+            </button>
+            <button onClick={() => router.push("/admin/guru")}
+              className="text-white/80 hover:text-white hover:bg-white/5 px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all">
+              <Users className="w-3.5 h-3.5 text-white/60" /> Kelola Guru
+            </button>
+            <button onClick={() => router.push("/admin/kegiatan-resmi")}
+              className="bg-white/10 border border-white/15 px-3 py-1.5 rounded-xl flex items-center gap-1.5 text-white shadow-sm transition-all duration-200">
+              <ClipboardList className="w-3.5 h-3.5 text-gold-accent" /> Kegiatan Resmi
+            </button>
+            <button onClick={() => router.push("/admin/status-khusus")}
+              className="text-white/80 hover:text-white hover:bg-white/5 px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all">
+              <Shield className="w-3.5 h-3.5 text-white/60" /> Cuti & Tugas
+            </button>
+          </div>
+          <button onClick={async () => { if (confirm("Apakah Anda yakin ingin keluar?")) await logout(); }}
+            className="p-2 hover:bg-white/10 text-white/80 hover:text-white rounded-full transition-colors cursor-pointer"
+            title="Keluar">
+            <LogOut className="w-4.5 h-4.5" />
           </button>
         </div>
       </header>

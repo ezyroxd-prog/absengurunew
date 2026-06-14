@@ -35,7 +35,8 @@ import {
   ToggleLeft,
   ToggleRight,
   BookOpen,
-  Award
+  Award,
+  Shield
 } from "lucide-react";
 
 export default function AdminKelolaGuruPage() {
@@ -513,6 +514,8 @@ export default function AdminKelolaGuruPage() {
             <button onClick={() => router.push("/admin/dashboard")} className="text-white/80 hover:text-white hover:bg-white/5 px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all"><ClipboardList className="w-3.5 h-3.5 text-white/60" /> Dashboard</button>
             <button onClick={() => router.push("/admin/rekap")} className="text-white/80 hover:text-white hover:bg-white/5 px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all"><BarChart className="w-3.5 h-3.5 text-white/60" /> Rekap</button>
             <button onClick={() => router.push("/admin/guru")} className="bg-white/10 border border-white/15 px-3 py-1.5 rounded-xl flex items-center gap-1.5 text-white shadow-sm transition-all duration-200"><Users className="w-3.5 h-3.5 text-gold-accent" /> Kelola Guru</button>
+            <button onClick={() => router.push("/admin/kegiatan-resmi")} className="text-white/80 hover:text-white hover:bg-white/5 px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all"><ClipboardList className="w-3.5 h-3.5 text-white/60" /> Kegiatan Resmi</button>
+            <button onClick={() => router.push("/admin/status-khusus")} className="text-white/80 hover:text-white hover:bg-white/5 px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all"><Shield className="w-3.5 h-3.5 text-white/60" /> Cuti & Tugas</button>
           </div>
 
           <button 

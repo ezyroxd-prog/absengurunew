@@ -884,27 +884,45 @@ app.post('/api/attendance/check-in', authMiddleware, async (c) => {
   let eventId = null;
   let eventTitle = null;
 
-  // Get teacher's division location coordinates
-  const divConfig = DIVISION_LOCATIONS[division as keyof typeof DIVISION_LOCATIONS] || DIVISION_LOCATIONS.sd;
-  const distanceToDiv = calculateDistanceMeters(lat, lng, divConfig.latitude, divConfig.longitude);
-  
-  if (distanceToDiv <= divConfig.radiusMeters) {
-    computedIsWithinArea = true;
-    locationStatus = 'valid_division_location';
-  } else {
-    // Check active events that allow check-in
-    const activeEvents = await getActiveEventsForTeacher(c.env.DB, uid, division, dateStr);
-    const matchingEvent = activeEvents.find((e: any) => {
-      if (e.allow_check_in !== 1 || e.latitude === null || e.longitude === null) return false;
-      const d = calculateDistanceMeters(lat, lng, e.latitude, e.longitude);
-      return d <= (e.radius_meters || 100);
-    });
+  // Check if teacher has an active approved special status (cuti_disetujui, tugas_sekolah, pelatihan, rapat_gabungan)
+  const { results: activeStatuses } = await c.env.DB.prepare(
+    "SELECT * FROM teacher_special_statuses WHERE uid = ? AND date_start <= ? AND date_end >= ?"
+  ).bind(uid, dateStr).all();
 
-    if (matchingEvent) {
+  const activeSpecialStatus = activeStatuses.find((s: any) => 
+    s.status_type === 'cuti_disetujui' || 
+    s.status_type === 'tugas_sekolah' || 
+    s.status_type === 'pelatihan' || 
+    s.status_type === 'rapat_gabungan'
+  );
+
+  if (activeSpecialStatus) {
+    computedIsWithinArea = true;
+    locationStatus = 'valid_special_status_location';
+    eventTitle = activeSpecialStatus.title;
+  } else {
+    // Get teacher's division location coordinates
+    const divConfig = DIVISION_LOCATIONS[division as keyof typeof DIVISION_LOCATIONS] || DIVISION_LOCATIONS.sd;
+    const distanceToDiv = calculateDistanceMeters(lat, lng, divConfig.latitude, divConfig.longitude);
+    
+    if (distanceToDiv <= divConfig.radiusMeters) {
       computedIsWithinArea = true;
-      locationStatus = 'valid_event_location';
-      eventId = matchingEvent.id;
-      eventTitle = matchingEvent.title;
+      locationStatus = 'valid_division_location';
+    } else {
+      // Check active events that allow check-in
+      const activeEvents = await getActiveEventsForTeacher(c.env.DB, uid, division, dateStr);
+      const matchingEvent = activeEvents.find((e: any) => {
+        if (e.allow_check_in !== 1 || e.latitude === null || e.longitude === null) return false;
+        const d = calculateDistanceMeters(lat, lng, e.latitude, e.longitude);
+        return d <= (e.radius_meters || 100);
+      });
+
+      if (matchingEvent) {
+        computedIsWithinArea = true;
+        locationStatus = 'valid_event_location';
+        eventId = matchingEvent.id;
+        eventTitle = matchingEvent.title;
+      }
     }
   }
 
@@ -925,6 +943,8 @@ app.post('/api/attendance/check-in', authMiddleware, async (c) => {
   let notes = 'Hadir Mandiri';
   if (status === 'piket_libur') {
     notes = `Piket Hari Libur: ${holidayTitle}`;
+  } else if (locationStatus === 'valid_special_status_location') {
+    notes = `Hadir dengan Status Khusus: ${eventTitle}`;
   } else if (locationStatus === 'valid_event_location') {
     notes = `Hadir di Kegiatan Resmi: ${eventTitle}`;
   } else if (!face_verified) {
@@ -1002,49 +1022,68 @@ app.post('/api/attendance/check-out', authMiddleware, async (c) => {
   let eventId = null;
   let eventTitle = null;
 
-  // Check division location
-  const divConfig = DIVISION_LOCATIONS[division as keyof typeof DIVISION_LOCATIONS] || DIVISION_LOCATIONS.sd;
-  const distanceToDiv = calculateDistanceMeters(lat, lng, divConfig.latitude, divConfig.longitude);
-  
-  if (distanceToDiv <= divConfig.radiusMeters) {
+  // Check if teacher has an active approved special status (cuti_disetujui, tugas_sekolah, pelatihan, rapat_gabungan)
+  const { results: activeStatusesOut } = await c.env.DB.prepare(
+    "SELECT * FROM teacher_special_statuses WHERE uid = ? AND date_start <= ? AND date_end >= ?"
+  ).bind(uid, dateStr).all();
+
+  const activeSpecialStatusOut = activeStatusesOut.find((s: any) => 
+    s.status_type === 'cuti_disetujui' || 
+    s.status_type === 'tugas_sekolah' || 
+    s.status_type === 'pelatihan' || 
+    s.status_type === 'rapat_gabungan'
+  );
+
+  if (activeSpecialStatusOut) {
     computedIsWithinArea = true;
-    locationStatus = 'valid_division_location';
+    locationStatus = 'valid_special_status_location';
     checkoutVerificationStatus = 'not_required';
+    eventTitle = activeSpecialStatusOut.title;
   } else {
-    // Check if within any active official_events that allow check-out
-    const activeEvents = await getActiveEventsForTeacher(c.env.DB, uid, division, dateStr);
-    const matchingEvent = activeEvents.find((e: any) => {
-      if (e.allow_check_out !== 1 || e.latitude === null || e.longitude === null) return false;
-      const d = calculateDistanceMeters(lat, lng, e.latitude, e.longitude);
-      return d <= (e.radius_meters || 100);
-    });
-
-    if (matchingEvent) {
+    // Check division location
+    const divConfig = DIVISION_LOCATIONS[division as keyof typeof DIVISION_LOCATIONS] || DIVISION_LOCATIONS.sd;
+    const distanceToDiv = calculateDistanceMeters(lat, lng, divConfig.latitude, divConfig.longitude);
+    
+    if (distanceToDiv <= divConfig.radiusMeters) {
       computedIsWithinArea = true;
-      locationStatus = 'valid_event_location';
+      locationStatus = 'valid_division_location';
       checkoutVerificationStatus = 'not_required';
-      eventId = matchingEvent.id;
-      eventTitle = matchingEvent.title;
     } else {
-      // Check if within *any* approved Al-Karim division location (TK, SD, SMP/SMA)
-      let matchedAlKarim = null;
-      for (const [divKey, config] of Object.entries(DIVISION_LOCATIONS)) {
-        const d = calculateDistanceMeters(lat, lng, config.latitude, config.longitude);
-        if (d <= config.radiusMeters) {
-          matchedAlKarim = config;
-          break;
-        }
-      }
+      // Check if within any active official_events that allow check-out
+      const activeEvents = await getActiveEventsForTeacher(c.env.DB, uid, division, dateStr);
+      const matchingEvent = activeEvents.find((e: any) => {
+        if (e.allow_check_out !== 1 || e.latitude === null || e.longitude === null) return false;
+        const d = calculateDistanceMeters(lat, lng, e.latitude, e.longitude);
+        return d <= (e.radius_meters || 100);
+      });
 
-      if (matchedAlKarim) {
+      if (matchingEvent) {
         computedIsWithinArea = true;
-        locationStatus = 'valid_alkarim_location';
+        locationStatus = 'valid_event_location';
         checkoutVerificationStatus = 'not_required';
+        eventId = matchingEvent.id;
+        eventTitle = matchingEvent.title;
       } else {
-        // Outside all boundaries
-        computedIsWithinArea = false;
-        locationStatus = 'outside_allowed_location';
-        checkoutVerificationStatus = 'pending';
+        // Check if within *any* approved Al-Karim division location (TK, SD, SMP/SMA)
+        let matchedAlKarim = null;
+        for (const [divKey, config] of Object.entries(DIVISION_LOCATIONS)) {
+          const d = calculateDistanceMeters(lat, lng, config.latitude, config.longitude);
+          if (d <= config.radiusMeters) {
+            matchedAlKarim = config;
+            break;
+          }
+        }
+
+        if (matchedAlKarim) {
+          computedIsWithinArea = true;
+          locationStatus = 'valid_alkarim_location';
+          checkoutVerificationStatus = 'not_required';
+        } else {
+          // Outside all boundaries
+          computedIsWithinArea = false;
+          locationStatus = 'outside_allowed_location';
+          checkoutVerificationStatus = 'pending';
+        }
       }
     }
   }
@@ -2265,18 +2304,22 @@ app.get('/api/admin/teacher-special-statuses', authMiddleware, async (c) => {
   const month = c.req.query('month');
   const yearStr = c.req.query('year');
   
-  let query = 'SELECT * FROM teacher_special_statuses';
+  let query = `
+    SELECT ts.*, u.full_name, u.division, u.division_label, u.email 
+    FROM teacher_special_statuses ts
+    LEFT JOIN users u ON ts.uid = u.uid
+  `;
   let conditions: string[] = [];
   let bindings: any[] = [];
   
   if (uid) {
-    conditions.push('uid = ?');
+    conditions.push('ts.uid = ?');
     bindings.push(uid);
   }
   
   if (month && yearStr) {
     const prefix = `${yearStr}-${month}`;
-    conditions.push(`(date_start LIKE ? OR date_end LIKE ? OR (date_start <= ? AND date_end >= ?))`);
+    conditions.push(`(ts.date_start LIKE ? OR ts.date_end LIKE ? OR (ts.date_start <= ? AND ts.date_end >= ?))`);
     bindings.push(`${prefix}%`, `${prefix}%`, `${prefix}-31`, `${prefix}-01`);
   }
   
@@ -2284,7 +2327,7 @@ app.get('/api/admin/teacher-special-statuses', authMiddleware, async (c) => {
     query += ' WHERE ' + conditions.join(' AND ');
   }
   
-  query += ' ORDER BY date_start DESC';
+  query += ' ORDER BY ts.date_start DESC';
   
   const { results } = await c.env.DB.prepare(query).bind(...bindings).all();
   return c.json(results || []);

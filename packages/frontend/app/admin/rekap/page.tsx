@@ -31,7 +31,8 @@ import {
   ClipboardList, 
   PieChart as PieIcon,
   Search,
-  TrendingUp
+  TrendingUp,
+  Shield
 } from "lucide-react";
 
 export default function AdminRekapPage() {
@@ -199,6 +200,8 @@ export default function AdminRekapPage() {
             <button onClick={() => router.push("/admin/dashboard")} className="text-white/80 hover:text-white hover:bg-white/5 px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition-all"><ClipboardList className="w-4 h-4 text-white/60" /> Dashboard</button>
             <button onClick={() => router.push("/admin/rekap")} className="text-white bg-white/10 px-3.5 py-2 rounded-xl flex items-center gap-1.5 shadow-sm border border-white/10"><BarChart className="w-4 h-4 text-gold-accent" /> Rekap</button>
             <button onClick={() => router.push("/admin/guru")} className="text-white/80 hover:text-white hover:bg-white/5 px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition-all"><Users className="w-4 h-4 text-white/60" /> Kelola Guru</button>
+            <button onClick={() => router.push("/admin/kegiatan-resmi")} className="text-white/80 hover:text-white hover:bg-white/5 px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition-all"><ClipboardList className="w-4 h-4 text-white/60" /> Kegiatan Resmi</button>
+            <button onClick={() => router.push("/admin/status-khusus")} className="text-white/80 hover:text-white hover:bg-white/5 px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition-all"><Shield className="w-4 h-4 text-white/60" /> Cuti & Tugas</button>
           </div>
 
           <button 

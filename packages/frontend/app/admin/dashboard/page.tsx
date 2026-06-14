@@ -434,6 +434,10 @@ export default function AdminDashboardPage() {
               className="text-white/80 hover:text-white hover:bg-white/5 px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all">
               <ClipboardList className="w-3.5 h-3.5 text-white/60" /> Kegiatan Resmi
             </button>
+            <button onClick={() => router.push("/admin/status-khusus")}
+              className="text-white/80 hover:text-white hover:bg-white/5 px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all">
+              <Shield className="w-3.5 h-3.5 text-white/60" /> Cuti & Tugas
+            </button>
           </div>
           <button onClick={askLogout}
             className="p-2 hover:bg-white/10 text-white/80 hover:text-white rounded-full transition-colors cursor-pointer"
