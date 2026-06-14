@@ -11,10 +11,9 @@ import {
   AlertCircle, ShieldAlert, Shield, ClipboardList, BarChart, LogOut
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { isCoordinateInsideLampung } from "../../../utils/locationValidation";
 
-const GoogleMapsLocationPicker = dynamic(
-  () => import("../../../components/admin/GoogleMapsLocationPicker"),
+const LocationPickerMap = dynamic(
+  () => import("../../../components/admin/LocationPickerMap"),
   { ssr: false }
 );
 
@@ -162,11 +161,6 @@ export default function KegiatanResmiPage() {
 
     if (!formLocationName?.trim() || formLatitude === undefined || formLongitude === undefined || isNaN(formLatitude) || isNaN(formLongitude) || !formRadius) {
       alert("Lokasi kegiatan belum lengkap. Pilih lokasi dari peta atau isi koordinat manual.");
-      return;
-    }
-
-    if (!isCoordinateInsideLampung(parseFloat(formLatitude as any), parseFloat(formLongitude as any))) {
-      alert("Lokasi kegiatan belum valid. Pilih lokasi di wilayah Lampung.");
       return;
     }
 
@@ -618,8 +612,8 @@ export default function KegiatanResmiPage() {
                 />
               </div>
 
-              {/* Google Maps Location Picker Component */}
-              <GoogleMapsLocationPicker
+              {/* Leaflet Map Picker Component */}
+              <LocationPickerMap
                 value={{
                   location_name: formLocationName,
                   latitude: formLatitude,
