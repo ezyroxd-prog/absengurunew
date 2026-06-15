@@ -56,6 +56,12 @@ export const FaceEnrollmentUploader: React.FC<FaceEnrollmentUploaderProps> = ({
       stopCamera();
     };
   }, []);
+  // Sync camera stream to video element when camera is active and video element mounts
+  useEffect(() => {
+    if (isCameraActive && streamRef.current && videoRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+    }
+  }, [isCameraActive]);
 
   // Monitor camera stream track & stop on unmount
   const stopCamera = () => {
