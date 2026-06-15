@@ -200,11 +200,8 @@ export const FaceEnrollmentUploader: React.FC<FaceEnrollmentUploaderProps> = ({
 
     const ctx = canvas.getContext("2d");
     if (ctx) {
-      // Mirror image horizontally if front camera is active to look natural
-      if (facingMode === "user") {
-        ctx.translate(canvas.width, 0);
-        ctx.scale(-1, 1);
-      }
+      // We do NOT mirror the actual pixels in the canvas.
+      // This ensures the face descriptor matches the un-mirrored live camera stream.
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     }
 
@@ -475,6 +472,7 @@ export const FaceEnrollmentUploader: React.FC<FaceEnrollmentUploaderProps> = ({
                     src={previewUrl}
                     alt="Captured portrait preview"
                     className="w-full h-full object-cover"
+                    style={{ transform: facingMode === "user" ? "scaleX(-1)" : "none" }}
                   />
                   {status === "success" && (
                     <div className="absolute inset-0 bg-emerald-950/10 border-4 border-emerald-500 rounded-2xl" />
