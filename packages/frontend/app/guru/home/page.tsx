@@ -139,6 +139,29 @@ export default function GuruHomePage() {
       }
     };
     doPreload();
+
+    // Auto-request camera and GPS permissions immediately on page load
+    const requestInitialPermissions = async () => {
+      // 1. Proactively request GPS permission to trigger permission dialog and cache it
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            console.log("GPS permission pre-authorized on mount:", pos.coords.latitude, pos.coords.longitude);
+          },
+          (err) => {
+            console.warn("Proactive GPS permission request denied/failed:", err);
+          },
+          { enableHighAccuracy: false, timeout: 5000, maximumAge: 300000 }
+        );
+      }
+
+      // 2. Proactively start the camera (triggers camera permission dialog if not yet granted)
+      await startCamera();
+    };
+
+    if (user) {
+      requestInitialPermissions();
+    }
   }, [user]);
 
   // Handle Camera toggling

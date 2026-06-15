@@ -76,6 +76,18 @@ export function getCurrentCoordinates(): Promise<Coordinates> {
       return;
     }
 
+    const optionsHigh = {
+      enableHighAccuracy: true,
+      timeout: 5000, // Shorter timeout for high accuracy
+      maximumAge: 30000, // Accept cached location up to 30s old
+    };
+
+    const optionsLow = {
+      enableHighAccuracy: false,
+      timeout: 10000, // Longer timeout for low accuracy
+      maximumAge: 300000, // Accept cached location up to 5 mins old
+    };
+
     navigator.geolocation.getCurrentPosition(
       (position) => {
         resolve({
@@ -85,21 +97,30 @@ export function getCurrentCoordinates(): Promise<Coordinates> {
         });
       },
       (error) => {
-        let msg = "Gagal mengambil lokasi.";
-        if (error.code === error.PERMISSION_DENIED) {
-          msg = "Izin akses lokasi ditolak. Silakan aktifkan GPS dan berikan izin lokasi.";
-        } else if (error.code === error.POSITION_UNAVAILABLE) {
-          msg = "Informasi lokasi tidak tersedia.";
-        } else if (error.code === error.TIMEOUT) {
-          msg = "Waktu pengambilan lokasi habis.";
-        }
-        reject(new Error(msg));
+        console.warn("High accuracy geolocation failed or timed out, trying fallback...", error);
+        navigator.geolocation.getCurrentPosition(
+          (position) => {
+            resolve({
+              latitude: position.coords.latitude,
+              longitude: position.coords.longitude,
+              accuracy: position.coords.accuracy,
+            });
+          },
+          (errorLow) => {
+            let msg = "Gagal mengambil lokasi.";
+            if (errorLow.code === errorLow.PERMISSION_DENIED) {
+              msg = "Izin akses lokasi ditolak. Silakan aktifkan GPS dan berikan izin lokasi.";
+            } else if (errorLow.code === errorLow.POSITION_UNAVAILABLE) {
+              msg = "Informasi lokasi tidak tersedia.";
+            } else if (errorLow.code === errorLow.TIMEOUT) {
+              msg = "Waktu pengambilan lokasi habis.";
+            }
+            reject(new Error(msg));
+          },
+          optionsLow
+        );
       },
-      {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 0,
-      }
+      optionsHigh
     );
   });
 }
