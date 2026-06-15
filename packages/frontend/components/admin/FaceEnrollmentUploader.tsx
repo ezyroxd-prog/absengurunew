@@ -103,25 +103,13 @@ export const FaceEnrollmentUploader: React.FC<FaceEnrollmentUploaderProps> = ({
     let stream: MediaStream | null = null;
     let lastError: any = null;
 
-    // Resilient fallback strategy for media constraints
+    // Resilient fallback strategy matching guru/home/page.tsx
     const constraintOptions = [
       {
-        video: {
-          facingMode: mode,
-          width: { ideal: 640 },
-          height: { ideal: 480 }
-        },
-        audio: false
+        video: { facingMode: mode }
       },
       {
-        video: {
-          facingMode: mode
-        },
-        audio: false
-      },
-      {
-        video: true,
-        audio: false
+        video: true
       }
     ];
 
@@ -448,6 +436,13 @@ export const FaceEnrollmentUploader: React.FC<FaceEnrollmentUploaderProps> = ({
                     autoPlay
                     playsInline
                     muted
+                    onLoadedMetadata={() => {
+                      if (videoRef.current) {
+                        videoRef.current.play().catch((err) => {
+                          console.warn("Play inside onLoadedMetadata failed:", err);
+                        });
+                      }
+                    }}
                     className="w-full h-full object-cover"
                     style={{ transform: facingMode === "user" ? "scaleX(-1)" : "none" }}
                   />
