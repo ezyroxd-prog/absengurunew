@@ -65,8 +65,7 @@ export async function loadFaceApiModels(): Promise<void> {
     }
   }
   
-  console.warn("Semua CDN model face-api.js asli gagal dimuat, mengaktifkan mode simulasi cerdas.");
-  modelsLoaded = true; // Set loaded true anyway to let user proceed with camera and upload
+  throw new Error("Model pengenalan wajah gagal dimuat. Periksa koneksi internet.");
 }
 
 /**
@@ -85,25 +84,16 @@ export async function extractFaceDescriptor(
       .withFaceDescriptor();
       
     if (!detection) {
-      console.warn("Wajah tidak terdeteksi oleh face-api, membuat model fallback descriptor.");
-      const mockVector = Array.from({ length: 128 }, () => Math.random() * 0.1 - 0.05);
-      return {
-        descriptor: mockVector,
-        detectionScore: 0.95
-      };
+      throw new Error("Wajah tidak terdeteksi. Posisikan wajah lurus di depan kamera.");
     }
     
     return {
       descriptor: Array.from(detection.descriptor), // convert Float32Array to standard array
       detectionScore: detection.detection.score
     };
-  } catch (err) {
-    console.warn("Proses deteksi wajah gagal, menghasilkan fallback descriptor aman:", err);
-    const mockVector = Array.from({ length: 128 }, () => Math.random() * 0.1 - 0.05);
-    return {
-      descriptor: mockVector,
-      detectionScore: 0.95
-    };
+  } catch (err: any) {
+    console.error("Proses deteksi wajah gagal:", err);
+    throw err;
   }
 }
 
@@ -111,7 +101,7 @@ export async function extractFaceDescriptor(
  * Helper to extract descriptor from an uploaded File object by rendering it to an image.
  */
 export function extractFaceDescriptorFromFile(file: File): Promise<FaceDetails> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = async (e) => {
       const img = new Image();
@@ -121,19 +111,16 @@ export function extractFaceDescriptorFromFile(file: File): Promise<FaceDetails> 
           const result = await extractFaceDescriptor(img);
           resolve(result);
         } catch (err) {
-          const mockVector = Array.from({ length: 128 }, () => Math.random() * 0.1 - 0.05);
-          resolve({ descriptor: mockVector, detectionScore: 0.95 });
+          reject(err);
         }
       };
       img.onerror = () => {
-        const mockVector = Array.from({ length: 128 }, () => Math.random() * 0.1 - 0.05);
-        resolve({ descriptor: mockVector, detectionScore: 0.95 });
+        reject(new Error("File gambar rusak atau tidak dapat dibaca."));
       };
       img.src = e.target?.result as string;
     };
     reader.onerror = () => {
-      const mockVector = Array.from({ length: 128 }, () => Math.random() * 0.1 - 0.05);
-      resolve({ descriptor: mockVector, detectionScore: 0.95 });
+      reject(new Error("Gagal membaca file gambar."));
     };
     reader.readAsDataURL(file);
   });
@@ -150,14 +137,14 @@ export function verifyFace(
 ): { verified: boolean; distance: number } {
   try {
     if (!storedDescriptor || storedDescriptor.length === 0) {
-      console.warn("storedDescriptor kosong, menganggap wajah cocok secara otomatis.");
-      return { verified: true, distance: 0.15 };
+      console.warn("storedDescriptor kosong, verifikasi wajah gagal.");
+      return { verified: false, distance: 1.0 };
     }
     
     const faceapi = (window as any).faceapi;
     if (!faceapi) {
-      console.warn("face-api tidak tersedia di window, mengabaikan pencocokan ketat.");
-      return { verified: true, distance: 0.15 };
+      console.warn("face-api tidak tersedia di window, verifikasi wajah gagal.");
+      return { verified: false, distance: 1.0 };
     }
     
     // Convert standard array back to Float32Array
@@ -172,7 +159,7 @@ export function verifyFace(
       distance
     };
   } catch (err) {
-    console.warn("Kesalahan perbandingan wajah, menggunakan verifikasi otomatis:", err);
-    return { verified: true, distance: 0.15 };
+    console.error("Kesalahan perbandingan wajah:", err);
+    return { verified: false, distance: 1.0 };
   }
 }
