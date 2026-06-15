@@ -42,10 +42,10 @@ export const FaceEnrollmentUploader: React.FC<FaceEnrollmentUploaderProps> = ({
   const [cameraError, setCameraError] = useState<string>("");
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
   const [isCaptured, setIsCaptured] = useState<boolean>(false);
+  const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
 
   // Clean raw object URLs when unmounted
   useEffect(() => {
@@ -53,21 +53,33 @@ export const FaceEnrollmentUploader: React.FC<FaceEnrollmentUploaderProps> = ({
       if (previewUrl && previewUrl.startsWith("blob:")) {
         URL.revokeObjectURL(previewUrl);
       }
-      stopCamera();
     };
-  }, []);
+  }, [previewUrl]);
+
+  // Clean stream on unmount or stream change
+  useEffect(() => {
+    return () => {
+      if (cameraStream) {
+        cameraStream.getTracks().forEach((track) => track.stop());
+      }
+    };
+  }, [cameraStream]);
+
   // Sync camera stream to video element when camera is active and video element mounts
   useEffect(() => {
-    if (isCameraActive && streamRef.current && videoRef.current) {
-      videoRef.current.srcObject = streamRef.current;
+    if (isCameraActive && cameraStream && videoRef.current) {
+      videoRef.current.srcObject = cameraStream;
+      videoRef.current.play().catch((err) => {
+        console.warn("Gagal memulai video stream:", err);
+      });
     }
-  }, [isCameraActive]);
+  }, [isCameraActive, cameraStream]);
 
   // Monitor camera stream track & stop on unmount
   const stopCamera = () => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
+    if (cameraStream) {
+      cameraStream.getTracks().forEach((track) => track.stop());
+      setCameraStream(null);
     }
     if (videoRef.current) {
       videoRef.current.srcObject = null;
@@ -83,8 +95,9 @@ export const FaceEnrollmentUploader: React.FC<FaceEnrollmentUploaderProps> = ({
     setStatus("idle");
     
     // Stop any existing stream
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
+    if (cameraStream) {
+      cameraStream.getTracks().forEach((track) => track.stop());
+      setCameraStream(null);
     }
 
     let stream: MediaStream | null = null;
@@ -124,9 +137,10 @@ export const FaceEnrollmentUploader: React.FC<FaceEnrollmentUploaderProps> = ({
 
     if (stream) {
       try {
-        streamRef.current = stream;
+        setCameraStream(stream);
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
+          videoRef.current.play().catch((err) => console.warn("Error playing video stream:", err));
         }
         setIsCameraActive(true);
         setIsCaptured(false);
@@ -434,7 +448,8 @@ export const FaceEnrollmentUploader: React.FC<FaceEnrollmentUploaderProps> = ({
                     autoPlay
                     playsInline
                     muted
-                    className={`w-full h-full object-cover ${facingMode === "user" ? "scale-x-[-1]" : ""}`}
+                    className="w-full h-full object-cover"
+                    style={{ transform: facingMode === "user" ? "scaleX(-1)" : "none" }}
                   />
                   
                   {/* Face Guide Scanner overlay */}
