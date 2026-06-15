@@ -173,20 +173,51 @@ export default function GuruHomePage() {
         cameraStream.getTracks().forEach(track => track.stop());
       }
       
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode }
-      });
-      setCameraStream(stream);
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
+      let stream: MediaStream | null = null;
+      let lastError: any = null;
+
+      // Resilient fallback strategy for media constraints
+      const constraintOptions = [
+        {
+          video: { facingMode }
+        },
+        {
+          video: true
+        }
+      ];
+
+      for (const constraints of constraintOptions) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(constraints);
+          if (stream) break;
+        } catch (err) {
+          console.warn("getUserMedia failed with constraints:", constraints, err);
+          lastError = err;
+        }
       }
-      setIsCameraActive(true);
-      setStatusType("");
-      setStatusMessage("");
-    } catch (err) {
+
+      if (stream) {
+        setCameraStream(stream);
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+        }
+        setIsCameraActive(true);
+        setStatusType("");
+        setStatusMessage("");
+      } else {
+        throw lastError || new Error("Semua setelan kamera gagal.");
+      }
+    } catch (err: any) {
       console.error("Permission camera error:", err);
       setStatusType("error");
-      setStatusMessage("Gagal mengakses kamera. Mohon berikan izin kamera.");
+      
+      let errMsg = "Gagal mengakses kamera. Mohon berikan izin kamera.";
+      if (err.name === "NotReadableError" || err.name === "TrackStartError") {
+        errMsg = "Kamera sedang digunakan oleh aplikasi/tab lain. Tutup aplikasi/tab lain dan coba lagi.";
+      } else if (err.name === "NotFoundError" || err.name === "DevicesNotFoundError") {
+        errMsg = "Kamera tidak ditemukan pada perangkat Anda.";
+      }
+      setStatusMessage(errMsg);
       setIsCameraActive(false);
     }
   };

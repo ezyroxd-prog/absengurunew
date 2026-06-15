@@ -81,29 +81,73 @@ export const FaceEnrollmentUploader: React.FC<FaceEnrollmentUploaderProps> = ({
       streamRef.current.getTracks().forEach((track) => track.stop());
     }
 
-    try {
-      const constraints = {
+    let stream: MediaStream | null = null;
+    let lastError: any = null;
+
+    // Resilient fallback strategy for media constraints
+    const constraintOptions = [
+      {
         video: {
           facingMode: mode,
           width: { ideal: 640 },
           height: { ideal: 480 }
         },
         audio: false
-      };
-      
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
+      },
+      {
+        video: {
+          facingMode: mode
+        },
+        audio: false
+      },
+      {
+        video: true,
+        audio: false
       }
-      setIsCameraActive(true);
-      setIsCaptured(false);
-    } catch (err: any) {
-      console.error("Camera connection failed: ", err);
-      // Map to correct Indonesian error message
-      setCameraError("Izin kamera ditolak. Aktifkan izin kamera di browser.");
+    ];
+
+    for (const constraints of constraintOptions) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(constraints);
+        if (stream) break; // Found a working configuration
+      } catch (err) {
+        console.warn(`getUserMedia failed with constraints:`, constraints, err);
+        lastError = err;
+      }
+    }
+
+    if (stream) {
+      try {
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+        }
+        setIsCameraActive(true);
+        setIsCaptured(false);
+      } catch (err: any) {
+        console.error("Error setting video srcObject:", err);
+        setCameraError(`Gagal menampilkan stream kamera: ${err.message || err.name}`);
+        setIsCameraActive(false);
+      } finally {
+        setIsCameraLoading(false);
+      }
+    } else {
+      console.error("All camera constraints failed. Last error:", lastError);
+      
+      let errMsg = "Gagal mengakses kamera.";
+      if (lastError) {
+        if (lastError.name === "NotAllowedError" || lastError.name === "PermissionDeniedError") {
+          errMsg = "Izin kamera ditolak. Aktifkan izin kamera di browser.";
+        } else if (lastError.name === "NotReadableError" || lastError.name === "TrackStartError") {
+          errMsg = "Kamera sedang digunakan oleh aplikasi/tab lain. Tutup aplikasi/tab lain dan coba lagi.";
+        } else if (lastError.name === "NotFoundError" || lastError.name === "DevicesNotFoundError") {
+          errMsg = "Kamera tidak ditemukan pada perangkat Anda.";
+        } else {
+          errMsg = `Kamera gagal terhubung: ${lastError.message || lastError.name || "Kesalahan tidak dikenal"}`;
+        }
+      }
+      setCameraError(errMsg);
       setIsCameraActive(false);
-    } finally {
       setIsCameraLoading(false);
     }
   };
