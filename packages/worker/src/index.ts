@@ -887,7 +887,7 @@ app.post('/api/attendance/check-in', authMiddleware, async (c) => {
   // Check if teacher has an active approved special status (cuti_disetujui, tugas_sekolah, pelatihan, rapat_gabungan)
   const { results: activeStatuses } = await c.env.DB.prepare(
     "SELECT * FROM teacher_special_statuses WHERE uid = ? AND date_start <= ? AND date_end >= ?"
-  ).bind(uid, dateStr).all();
+  ).bind(uid, dateStr, dateStr).all();
 
   const activeSpecialStatus = activeStatuses.find((s: any) => 
     s.status_type === 'cuti_disetujui' || 
@@ -1024,7 +1024,7 @@ app.post('/api/attendance/check-out', authMiddleware, async (c) => {
   // Check if teacher has an active approved special status (cuti_disetujui, tugas_sekolah, pelatihan, rapat_gabungan)
   const { results: activeStatusesOut } = await c.env.DB.prepare(
     "SELECT * FROM teacher_special_statuses WHERE uid = ? AND date_start <= ? AND date_end >= ?"
-  ).bind(uid, dateStr).all();
+  ).bind(uid, dateStr, dateStr).all();
 
   const activeSpecialStatusOut = activeStatusesOut.find((s: any) => 
     s.status_type === 'cuti_disetujui' || 
