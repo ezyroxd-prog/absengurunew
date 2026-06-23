@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { SchoolLogo } from "../components/SchoolLogo";
 import { useAuth } from "../hooks/useAuth";
-import { Mail, Lock, Eye, EyeOff, Info, AlertTriangle, Sparkles } from "lucide-react";
+import { Mail, Lock, Eye, EyeOff, Info, AlertTriangle } from "lucide-react";
 
 interface LoginProps {
   onLoginSuccess: (role: "admin" | "guru") => void;
@@ -159,19 +159,6 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
         </p>
       </div>
 
-      {/* Demo Credentials Drawer helper for easy evaluation in standard workspace */}
-      <div 
-        className="w-full max-w-md mt-4 p-3 border border-dashed border-gold-accent/40 bg-gold-accent/5 rounded-xl text-[10px] text-slate-600 font-mono space-y-1"
-        id="demo_note_box"
-      >
-        <div className="flex items-center gap-1.5 font-sans font-semibold text-primary-navy mb-1 text-xs">
-          <Sparkles className="w-3.5 h-3.5 text-gold-accent" />
-          <span>Kredensial Akun Percobaan (Demo Mode):</span>
-        </div>
-        <div><strong>Admin:</strong> syeinalifaa@gmail.com (sandi: bebas/password123)</div>
-        <div><strong>Guru:</strong> sarah.alquran@school.id (sandi: bebas)</div>
-        <div><strong>Guru:</strong> ahmad.fathoni@school.id (sandi: bebas)</div>
-      </div>
 
       <footer className="mt-12 text-slate-400 text-[10px] font-semibold text-center uppercase tracking-widest z-10">
         © 2024 - 2026 SEKOLAH ALAM AL-KARIM

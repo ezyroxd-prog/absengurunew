@@ -59,6 +59,10 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status = "belum_absen"
       label = "Perlu Verifikasi";
       classes = "bg-rose-50 text-rose-700 border border-rose-200 animate-pulse";
       break;
+    case "belum_aktif":
+      label = "Belum Aktif";
+      classes = "bg-slate-100 text-slate-400 border border-slate-200";
+      break;
   }
 
   return (

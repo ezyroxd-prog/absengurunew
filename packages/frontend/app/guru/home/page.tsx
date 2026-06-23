@@ -12,7 +12,8 @@ import {
 } from "../../../utils/dateUtils";
 import { 
   getCurrentCoordinates, 
-  validateTeacherDivisionLocation
+  validateTeacherDivisionLocation,
+  Coordinates
 } from "../../../utils/geoUtils";
 import { 
   loadFaceApiModels, 
@@ -253,7 +254,7 @@ export default function GuruHomePage() {
   }, [isCameraActive, cameraStream]);
 
   // MAIN FACE AND GPS ATTENDANCE ACTION FLOW
-  const handleAttendanceProcess = async (liveDescriptor: number[]) => {
+  const handleAttendanceProcess = async (liveDescriptor: number[], preFetchedCoords?: Coordinates) => {
     if (!user) return;
 
     try {
@@ -281,19 +282,21 @@ export default function GuruHomePage() {
       }
 
       // 2. Request Location GPS Validation
-      setStatusMessage("Mengambil lokasi GPS...");
-      let coords;
-      try {
-        coords = await getCurrentCoordinates();
-      } catch (err: any) {
-        setFailedModal({
-          show: true,
-          title: "Gagal Mengambil Lokasi",
-          details: "Gagal mengambil lokasi. Aktifkan GPS dan izin lokasi."
-        });
-        setStatusType("error");
-        setStatusMessage("Gagal mengambil lokasi GPS.");
-        return;
+      let coords = preFetchedCoords;
+      if (!coords) {
+        setStatusMessage("Mengambil lokasi GPS...");
+        try {
+          coords = await getCurrentCoordinates();
+        } catch (err: any) {
+          setFailedModal({
+            show: true,
+            title: "Gagal Mengambil Lokasi",
+            details: "Gagal mengambil lokasi. Aktifkan GPS dan izin lokasi."
+          });
+          setStatusType("error");
+          setStatusMessage("Gagal mengambil lokasi GPS.");
+          return;
+        }
       }
       
       const currentLocation = {
@@ -414,21 +417,47 @@ export default function GuruHomePage() {
   const handleLiveCameraScan = async () => {
     if (!videoRef.current) return;
     setStatusType("loading");
-    setStatusMessage("Mendeteksi wajah dari kamera...");
+    setStatusMessage("Mulai deteksi wajah & GPS...");
     
     try {
-      // Extract descriptor from the video stream
-      const faceResult = await extractFaceDescriptor(videoRef.current);
-      await handleAttendanceProcess(faceResult.descriptor);
-    } catch (err: any) {
-      console.error("Live detection error:", err);
-      setFailedModal({
-        show: true,
-        title: "Wajah Tidak Terdeteksi",
-        details: "Wajah tidak terdeteksi dengan jelas. Pastikan pencahayaan cukup dan posisikan wajah lurus di dalam frame."
+      // Start fetching GPS coordinates in background
+      const gpsPromise = getCurrentCoordinates().catch(err => {
+        return { error: err };
       });
-      setStatusType("error");
-      setStatusMessage("Wajah tidak terdeteksi.");
+
+      // Extract descriptor from the video stream
+      setStatusMessage("Mendeteksi wajah dari kamera...");
+      const faceResult = await extractFaceDescriptor(videoRef.current);
+      
+      // Wait for GPS lookup to finish
+      setStatusMessage("Menunggu lokasi GPS...");
+      const gpsResult = await gpsPromise;
+
+      if (gpsResult && 'error' in gpsResult) {
+        throw (gpsResult as any).error;
+      }
+
+      await handleAttendanceProcess(faceResult.descriptor, gpsResult as Coordinates);
+    } catch (err: any) {
+      console.error("Live detection/GPS error:", err);
+      // Determine if error is location-related
+      if (err.message && (err.message.includes("lokasi") || err.message.includes("GPS") || err.message.includes("Geolocation"))) {
+        setFailedModal({
+          show: true,
+          title: "Gagal Mengambil Lokasi",
+          details: err.message || "Gagal mengambil lokasi. Aktifkan GPS dan izin lokasi."
+        });
+        setStatusType("error");
+        setStatusMessage("Gagal mengambil lokasi GPS.");
+      } else {
+        setFailedModal({
+          show: true,
+          title: "Wajah Tidak Terdeteksi",
+          details: "Wajah tidak terdeteksi dengan jelas. Pastikan pencahayaan cukup dan posisikan wajah lurus di dalam frame."
+        });
+        setStatusType("error");
+        setStatusMessage("Wajah tidak terdeteksi.");
+      }
     }
   };
 
@@ -440,20 +469,47 @@ export default function GuruHomePage() {
     if (!file) return;
     
     setStatusType("loading");
-    setStatusMessage("Membaca file foto wajah...");
+    setStatusMessage("Membaca berkas foto & GPS...");
     
     try {
-      const faceResult = await extractFaceDescriptorFromFile(file);
-      await handleAttendanceProcess(faceResult.descriptor);
-    } catch (err: any) {
-      console.error("Image file scanning failed:", err);
-      setFailedModal({
-        show: true,
-        title: "Kamera / Analisis Berkas Gagal",
-        details: err.message || "Wajah tidak terdeteksi pada foto yang diunggah. Gunakan foto selfie setengah badan yang terang."
+      // Start fetching GPS coordinates in background
+      const gpsPromise = getCurrentCoordinates().catch(err => {
+        return { error: err };
       });
-      setStatusType("error");
-      setStatusMessage("Gagal mendeteksi wajah berkas.");
+
+      // Extract descriptor from the file
+      setStatusMessage("Mendeteksi wajah dari foto...");
+      const faceResult = await extractFaceDescriptorFromFile(file);
+
+      // Wait for GPS lookup to finish
+      setStatusMessage("Menunggu lokasi GPS...");
+      const gpsResult = await gpsPromise;
+
+      if (gpsResult && 'error' in gpsResult) {
+        throw (gpsResult as any).error;
+      }
+
+      await handleAttendanceProcess(faceResult.descriptor, gpsResult as Coordinates);
+    } catch (err: any) {
+      console.error("Image file scanning/GPS failed:", err);
+      // Determine if error is location-related
+      if (err.message && (err.message.includes("lokasi") || err.message.includes("GPS") || err.message.includes("Geolocation"))) {
+        setFailedModal({
+          show: true,
+          title: "Gagal Mengambil Lokasi",
+          details: err.message || "Gagal mengambil lokasi. Aktifkan GPS dan izin lokasi."
+        });
+        setStatusType("error");
+        setStatusMessage("Gagal mengambil lokasi GPS.");
+      } else {
+        setFailedModal({
+          show: true,
+          title: "Kamera / Analisis Berkas Gagal",
+          details: err.message || "Wajah tidak terdeteksi pada foto yang diunggah. Gunakan foto selfie setengah badan yang terang."
+        });
+        setStatusType("error");
+        setStatusMessage("Gagal mendeteksi wajah berkas.");
+      }
     }
   };
 

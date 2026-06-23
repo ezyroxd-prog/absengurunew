@@ -553,26 +553,22 @@ function timeStringToMinutes(timeStr: string): number {
 }
 
 async function recomputeTeacherScoreAndSummary(db: D1Database, uid: string, month: string, year: number) {
-  // Fetch teacher profile
-  const teacher = await db.prepare('SELECT * FROM users WHERE uid = ? AND is_deleted = 0').bind(uid).first() as any;
-  if (!teacher) return;
-
   const prefix = `${year}-${month}`;
   
-  // Fetch all attendance records for teacher in this month
-  const { results: records } = await db.prepare(
-    "SELECT * FROM attendance WHERE uid = ? AND date LIKE ?"
-  ).bind(uid, `${prefix}%`).all();
+  // Fetch teacher profile, attendance records, calendar overrides, and special statuses in parallel
+  const [teacher, recordsResult, calendarDaysResult, specialStatusesResult] = await Promise.all([
+    db.prepare('SELECT * FROM users WHERE uid = ? AND is_deleted = 0').bind(uid).first() as Promise<any>,
+    db.prepare("SELECT * FROM attendance WHERE uid = ? AND date LIKE ?").bind(uid, `${prefix}%`).all(),
+    db.prepare("SELECT * FROM school_calendar WHERE date LIKE ?").bind(`${prefix}%`).all(),
+    db.prepare("SELECT * FROM teacher_special_statuses WHERE uid = ?").bind(uid).all()
+  ]);
 
-  // Fetch all calendar overrides for this month
-  const { results: calendarDays } = await db.prepare(
-    `SELECT * FROM school_calendar WHERE date LIKE ?`
-  ).bind(`${prefix}%`).all();
+  if (!teacher) return;
 
-  // Fetch all special statuses for this teacher
-  const { results: specialStatuses } = await db.prepare(
-    `SELECT * FROM teacher_special_statuses WHERE uid = ?`
-  ).bind(uid).all();
+  const records = recordsResult.results || [];
+  const calendarDays = calendarDaysResult.results || [];
+  const specialStatuses = specialStatusesResult.results || [];
+
 
   let tepatWaktuCount = 0;
   let terlambatCount = 0;
@@ -592,8 +588,16 @@ async function recomputeTeacherScoreAndSummary(db: D1Database, uid: string, mont
   const daysInMonth = new Date(year, parseInt(month), 0).getDate();
   let totalWorkDays = 0;
 
+  const teacherCreatedDateStr = teacher.created_at ? teacher.created_at.substring(0, 10) : "";
+
   for (let d = 1; d <= daysInMonth; d++) {
     const dayDateStr = `${year}-${month}-${String(d).padStart(2, '0')}`;
+
+    // Skip dates on or before the teacher's registration date for workday & score tracking
+    if (teacherCreatedDateStr && dayDateStr <= teacherCreatedDateStr) {
+      continue;
+    }
+
     const dateObj = new Date(year, parseInt(month) - 1, d);
     const dayOfWeek = dateObj.getDay();
 
@@ -730,57 +734,58 @@ async function recomputeTeacherScoreAndSummary(db: D1Database, uid: string, mont
   console.log("Holiday dates excluded:", totalLiburCount);
   console.log("Score calculation result:", { uid, month, year, score, predicate });
 
-  // Insert/Replace in teacher_scores
-  await db.prepare(
-    `INSERT OR REPLACE INTO teacher_scores 
-     (id, uid, full_name, division, division_label, month, year, total_work_days, total_tepat_waktu, total_terlambat, total_tidak_hadir, total_izin, total_sakit, total_check_out_missing, total_libur, total_piket_libur, total_cuti_disetujui, total_tugas_sekolah, total_pelatihan, attendance_percentage, punctuality_percentage, score, predicate, notes, generated_at, updated_at) 
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Generated automatically', ?, ?)`
-  ).bind(
-    scoreId,
-    uid,
-    teacher.full_name,
-    teacher.division,
-    teacher.division_label,
-    month,
-    year,
-    totalWorkDays,
-    tepatWaktuCount,
-    terlambatCount,
-    tidakHadirCount,
-    izinCount,
-    sakitCount,
-    missingCheckOutCount,
-    totalLiburCount,
-    totalPiketLiburCount,
-    totalCutiDisetujuiCount,
-    totalTugasSekolahCount,
-    totalPelatihanCount,
-    attendance_percentage,
-    punctuality_percentage,
-    score,
-    predicate,
-    now,
-    now
-  ).run();
-
-  // Update monthly_summaries
   const rekapId = `${uid}_${year}_${month}`;
-  await db.prepare(
-    `INSERT OR REPLACE INTO monthly_summaries
-     (rekapId, uid, month, year, total_hadir, total_terlambat, total_tidak_hadir, total_hari_kerja, created_at, updated_at) 
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).bind(
-    rekapId,
-    uid,
-    month,
-    year,
-    tepatWaktuCount,
-    terlambatCount,
-    tidakHadirCount,
-    totalWorkDays,
-    now,
-    now
-  ).run();
+
+  // Insert/Replace in teacher_scores and monthly_summaries in parallel
+  await Promise.all([
+    db.prepare(
+      `INSERT OR REPLACE INTO teacher_scores 
+       (id, uid, full_name, division, division_label, month, year, total_work_days, total_tepat_waktu, total_terlambat, total_tidak_hadir, total_izin, total_sakit, total_check_out_missing, total_libur, total_piket_libur, total_cuti_disetujui, total_tugas_sekolah, total_pelatihan, attendance_percentage, punctuality_percentage, score, predicate, notes, generated_at, updated_at) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Generated automatically', ?, ?)`
+    ).bind(
+      scoreId,
+      uid,
+      teacher.full_name,
+      teacher.division,
+      teacher.division_label,
+      month,
+      year,
+      totalWorkDays,
+      tepatWaktuCount,
+      terlambatCount,
+      tidakHadirCount,
+      izinCount,
+      sakitCount,
+      missingCheckOutCount,
+      totalLiburCount,
+      totalPiketLiburCount,
+      totalCutiDisetujuiCount,
+      totalTugasSekolahCount,
+      totalPelatihanCount,
+      attendance_percentage,
+      punctuality_percentage,
+      score,
+      predicate,
+      now,
+      now
+    ).run(),
+    db.prepare(
+      `INSERT OR REPLACE INTO monthly_summaries
+       (rekapId, uid, month, year, total_hadir, total_terlambat, total_tidak_hadir, total_hari_kerja, created_at, updated_at) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      rekapId,
+      uid,
+      month,
+      year,
+      tepatWaktuCount,
+      terlambatCount,
+      tidakHadirCount,
+      totalWorkDays,
+      now,
+      now
+    ).run()
+  ]);
 }
 
 // Attendance Endpoints
@@ -817,6 +822,13 @@ app.get('/api/attendance/daily', authMiddleware, async (c) => {
 
   activeTeachers.forEach((teacher: any) => {
     const exists = rawRecords.some((r: any) => r.uid === teacher.uid);
+    
+    // Don't pad if query date is on or before teacher creation date
+    const teacherCreatedDateStr = teacher.created_at ? teacher.created_at.substring(0, 10) : "";
+    if (teacherCreatedDateStr && date <= teacherCreatedDateStr) {
+      return;
+    }
+
     if (!exists && (isPastDate || isTodayAfterLimit)) {
       finalRecords.push({
         id: `padded_${teacher.uid}_${date}`,
@@ -842,25 +854,35 @@ app.post('/api/attendance/check-in', authMiddleware, async (c) => {
   }
 
   const { dateStr, timeStr } = getJakartaDateTime();
-  const teacher = await c.env.DB.prepare('SELECT * FROM users WHERE uid = ? AND is_deleted = 0').bind(uid).first() as any;
+  const attId = `${uid}_${dateStr}`;
+  const now = new Date().toISOString();
+
+  // Fetch teacher profile and check if check-in already done in parallel
+  const [teacher, existing] = await Promise.all([
+    c.env.DB.prepare('SELECT * FROM users WHERE uid = ? AND is_deleted = 0').bind(uid).first() as Promise<any>,
+    c.env.DB.prepare('SELECT id FROM attendance WHERE id = ?').bind(attId).first() as Promise<any>
+  ]);
+
   if (!teacher) {
     return c.json({ error: 'Guru tidak ditemukan' }, 404);
+  }
+  if (existing) {
+    return c.json({ error: 'Anda sudah melakukan Check-In hari ini.' }, 400);
   }
 
   const division = teacher.division || 'sd';
   const divisionLocationName = teacher.division_location_name || 'SD Sekolah Alam Al-Karim';
 
-  const attId = `${uid}_${dateStr}`;
-  const now = new Date().toISOString();
+  // 1. Holiday, active special statuses, and active events checks in parallel
+  const [holiday, activeStatusesResult, activeEvents] = await Promise.all([
+    checkHolidayForDivision(c.env.DB, dateStr, division),
+    c.env.DB.prepare(
+      "SELECT * FROM teacher_special_statuses WHERE uid = ? AND date_start <= ? AND date_end >= ?"
+    ).bind(uid, dateStr, dateStr).all(),
+    getActiveEventsForTeacher(c.env.DB, uid, division, dateStr)
+  ]);
 
-  // Check if check-in already done
-  const existing = await c.env.DB.prepare('SELECT id FROM attendance WHERE id = ?').bind(attId).first();
-  if (existing) {
-    return c.json({ error: 'Anda sudah melakukan Check-In hari ini.' }, 400);
-  }
-
-  // 1. Holiday Check
-  const holiday = await checkHolidayForDivision(c.env.DB, dateStr, division);
+  const activeStatuses = activeStatusesResult.results || [];
   const isTodayHoliday = holiday && holiday.is_workday === 0;
 
   // Status calculation
@@ -884,11 +906,6 @@ app.post('/api/attendance/check-in', authMiddleware, async (c) => {
   let eventId = null;
   let eventTitle = null;
 
-  // Check if teacher has an active approved special status (cuti_disetujui, tugas_sekolah, pelatihan, rapat_gabungan)
-  const { results: activeStatuses } = await c.env.DB.prepare(
-    "SELECT * FROM teacher_special_statuses WHERE uid = ? AND date_start <= ? AND date_end >= ?"
-  ).bind(uid, dateStr, dateStr).all();
-
   const activeSpecialStatus = activeStatuses.find((s: any) => 
     s.status_type === 'cuti_disetujui' || 
     s.status_type === 'tugas_sekolah' || 
@@ -908,8 +925,6 @@ app.post('/api/attendance/check-in', authMiddleware, async (c) => {
       computedIsWithinArea = true;
       locationStatus = 'valid_division_location';
     } else {
-      // Check active events that allow check-in
-      const activeEvents = await getActiveEventsForTeacher(c.env.DB, uid, division, dateStr);
       const matchingEvent = activeEvents.find((e: any) => {
         if (e.allow_check_in !== 1 || e.latitude === null || e.longitude === null) return false;
         const d = calculateDistanceMeters(lat, lng, e.latitude, e.longitude);
@@ -1021,10 +1036,15 @@ app.post('/api/attendance/check-out', authMiddleware, async (c) => {
   let eventId = null;
   let eventTitle = null;
 
-  // Check if teacher has an active approved special status (cuti_disetujui, tugas_sekolah, pelatihan, rapat_gabungan)
-  const { results: activeStatusesOut } = await c.env.DB.prepare(
-    "SELECT * FROM teacher_special_statuses WHERE uid = ? AND date_start <= ? AND date_end >= ?"
-  ).bind(uid, dateStr, dateStr).all();
+  // Check active special statuses and active events in parallel
+  const [activeStatusesOutResult, activeEvents] = await Promise.all([
+    c.env.DB.prepare(
+      "SELECT * FROM teacher_special_statuses WHERE uid = ? AND date_start <= ? AND date_end >= ?"
+    ).bind(uid, dateStr, dateStr).all(),
+    getActiveEventsForTeacher(c.env.DB, uid, division, dateStr)
+  ]);
+
+  const activeStatusesOut = activeStatusesOutResult.results || [];
 
   const activeSpecialStatusOut = activeStatusesOut.find((s: any) => 
     s.status_type === 'cuti_disetujui' || 
@@ -1048,8 +1068,6 @@ app.post('/api/attendance/check-out', authMiddleware, async (c) => {
       locationStatus = 'valid_division_location';
       checkoutVerificationStatus = 'not_required';
     } else {
-      // Check if within any active official_events that allow check-out
-      const activeEvents = await getActiveEventsForTeacher(c.env.DB, uid, division, dateStr);
       const matchingEvent = activeEvents.find((e: any) => {
         if (e.allow_check_out !== 1 || e.latitude === null || e.longitude === null) return false;
         const d = calculateDistanceMeters(lat, lng, e.latitude, e.longitude);
@@ -1769,7 +1787,10 @@ app.get('/api/admin/teacher-directory', authMiddleware, async (c) => {
         computedStatus = row.att_status as string;
       }
     } else {
-      if (row.is_active === 0) {
+      const teacherCreatedDateStr = row.created_at ? row.created_at.substring(0, 10) : "";
+      if (teacherCreatedDateStr && date <= teacherCreatedDateStr) {
+        computedStatus = 'belum_aktif';
+      } else if (row.is_active === 0) {
         computedStatus = 'nonaktif';
       } else if (statusRecord) {
         computedStatus = statusRecord.status_type as string;

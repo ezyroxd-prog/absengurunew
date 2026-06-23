@@ -4,7 +4,8 @@ DELETE FROM monthly_summaries;
 DELETE FROM users;
 
 INSERT INTO users (uid, full_name, email, password, role, phone, is_active, face_descriptor, photo_url, division, division_label, division_location_name, created_at, updated_at) VALUES 
-('admin123', 'Ustadz Al-Karim Admin', 'syeinalifaa@gmail.com', '240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9', 'admin', '0811223344', 1, NULL, NULL, 'sd', 'SD', 'SD Sekolah Alam Al-Karim', '2026-03-01T07:00:00Z', '2026-03-01T07:00:00Z');
+('admin123', 'Ustadz Al-Karim Admin', 'syeinalifaa@gmail.com', '240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9', 'admin', '0811223344', 1, NULL, NULL, 'sd', 'SD', 'SD Sekolah Alam Al-Karim', '2026-03-01T07:00:00Z', '2026-03-01T07:00:00Z'),
+('admin_smp', 'Admin SMP Alam Al-Karim', 'smpalamalkarim@gmail.com', '1325fb17a8072e9f810b7942d044941979d848f84c07fd51b1cfdc98f4343f82', 'admin', '0811223344', 1, NULL, NULL, 'smp', 'SMP', 'SMP Sekolah Alam Al-Karim', '2026-06-18T15:09:00Z', '2026-06-18T15:09:00Z');
 
 -- Seed teachers
 INSERT INTO users (uid, full_name, email, password, role, phone, is_active, face_descriptor, photo_url, division, division_label, division_location_name, created_at, updated_at) VALUES
